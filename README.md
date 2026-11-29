@@ -72,7 +72,7 @@ A `replaces.lock` line is `<module> <fork module> <fork release> <drop when> <re
 flowchart LR
   scan["sealhouse-nightly<br/>govulncheck, every repo"] -->|"a module's fix<br/>vuln-fix.sh"| vpr(["vulns PRs<br/>forks and operator"])
   vpr -->|"sealhouse-bump-update: bot-merge.sh<br/>green, bot-signed, go.mod and go.sum only"| fixed["fork rhtas/main<br/>operator main"]
-  scan -->|"Go's fix<br/>watch-go.sh fails"| gobump{{"maintainer updates Go<br/>tools.lock and HI_GO_BUILDER"}}
+  scan -->|"Go's fix<br/>watch.sh fails"| gobump{{"maintainer updates Go<br/>tools.lock and HI_GO_BUILDER"}}
 
   classDef gate fill:#fde2e1,stroke:#c0392b,color:#000
   classDef pr fill:#e8f0fe,stroke:#1a73e8,color:#000
@@ -83,6 +83,10 @@ flowchart LR
 A fork's fix is a `<drop>` carry with `Go-Get` trailers, which each sync redoes until upstream has the fix. `sealhouse-bump` opens no bump for an image whose commit reaches a vulnerability with a fix.
 
 A fix bakes first: ci takes it once its release, or for Go's own fixes the Go release, is `DAYS` old in `vulns.lock`, 7 by default. Until then the PR, the Go watch and the bump gate all wait. A vulnerability `vulns.lock` names is taken as soon as its fix is out.
+
+### A stale pin
+
+`sealhouse-nightly` runs `hack/watch.sh`, which checks every `images.lock` pin against its line in `watch.lock`: `<pin> <policy> <note>`. `follow` pins track their tag and are stale once it has a newer `version` label or a build `STALE_DAYS` (7) newer; Hummingbird rebuilds its tags about daily. `release` pins are stale once the repository tags a newer `vX.Y.Z`, and a `minor` family once it tags a newer minor, which is pinned as a new line. `none` says why a pin is not watched. A watched pin's note names where else it is pinned. The watch also fails when `HI_GO_BUILDER` builds with another Go than `GO` in `tools.lock`, or when a newer Go fixes a vulnerability the scans reach. It only reports: a maintainer updates the pins. The PR lane's `watch.sh --check` refuses an `images.lock` pin without a `watch.lock` line.
 
 ### An upstream PR in a fork
 

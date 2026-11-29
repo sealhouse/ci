@@ -1,0 +1,14 @@
+# <pin> <policy> <note>: how hack/watch.sh watches each images.lock pin, the note running to the end of the line.
+# A pin is an images.lock name, or a family NAME that covers NAME and its NAME_<major>_<minor> lines.
+# follow: the pin's tag moves; stale once the tag has a newer version label or a build STALE_DAYS (7) newer.
+# release: stale once the repository tags a newer vX.Y.Z release.
+# minor: stale once the repository tags a minor newer than the family's newest, which is pinned as a new line.
+# none: not watched; the note says why.
+# For a watched pin the note names where else it is pinned, to update with it.
+HI_GO_BUILDER follow GO in tools.lock; the job image in secure-sign-pqc-operator's sealhouse-resilience.yaml
+HI_CORE_RUNTIME follow
+HI_NGINX follow NGINX_IMAGE in secure-sign-pqc-operator's versions/<version>/images.env
+OPM release
+KIND_NODE none each kind release names its node images: they move with KIND in tools.lock
+REGISTRY none the local test registry, which ships nothing
+MICROSHIFT minor

@@ -825,30 +825,94 @@ grep -q 'there is no bump until they are fixed' "${t}/out" || fail "the bump ref
 [ -z "$(calls POST /git/commits)" ] || fail "bumped to a vulnerable image"
 ok "bump-pr refuses an image whose commit reaches a vulnerability with a fix"
 
-# watch-go: the builder's Go against tools.lock's, and fixes only a newer Go has.
+# watch: each images.lock pin by its watch.lock policy, then Go against tools.lock and the fixes only a newer Go has.
+# pin_image REPO TAG VERSION DATE [ENV] pushes an image and prints it as images.lock pins one.
+pin_image() {
+  local ref env=()
+  [ -z "${5:-}" ] || env=(--env "$5")
+  ref="$(crane mutate --insecure -l "version=$3" -l "build-date=$4" "${env[@]}" -t "${registry}/$1:$2" \
+    "${registry}/sealhouse/tsa:rhtas-main-${commit:0:12}" 2>/dev/null)"
+  echo "${registry}/$1:$2@${ref#*@}"
+}
+# run_watch IMAGES WATCHES [ARG] runs watch.sh on those two locks.
+run_watch() {
+  local images="$1" watches="$2"
+  shift 2
+  WATCH_IMAGES="${images}" WATCH_LOCK="${watches}" "${hack}/watch.sh" "$@"
+}
+w="${t}/watch"
+mkdir -p "${w}"
+
+printf 'A=x\nB_1_2=x\n' >"${w}/images"
+printf 'A none tested elsewhere\nB minor\n' >"${w}/watches"
+run_watch "${w}/images" "${w}/watches" --check >/dev/null || fail "watch --check refused a covered images.lock"
+printf 'A none tested elsewhere\n' >"${w}/watches"
+expect_fail run_watch "${w}/images" "${w}/watches" --check
+grep -q "watch.lock has no line for B_1_2" "${t}/out" || fail "an unwatched pin not reported"
+printf 'A none\nB minor\nC follow\n' >"${w}/watches"
+expect_fail run_watch "${w}/images" "${w}/watches" --check
+grep -q "A is not watched without saying why" "${t}/out" && grep -q "names C, which images.lock does not pin" "${t}/out" ||
+  fail "a none without a reason or a line without a pin not reported"
+ok "watch --check needs a watch.lock line, with a reason for none, for every images.lock pin and a pin for every line"
+
+nginx_pin="$(pin_image hi/nginx latest 1.30.8 2026-11-20T00:00:00Z)"
+printf 'HI_NGINX=%s\n' "${nginx_pin}" >"${w}/images"
+printf 'HI_NGINX follow NGINX_IMAGE in the operator\n' >"${w}/watches"
+run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the tag's own image"
+pin_image hi/nginx latest 1.30.8 2026-11-26T00:00:00Z >/dev/null
+run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on a rebuild under STALE_DAYS"
+rebuilt="$(pin_image hi/nginx latest 1.30.8 2026-11-27T00:00:00Z)"
+expect_fail run_watch "${w}/images" "${w}/watches"
+grep -q "the pin is 7 days behind" "${t}/out" && grep -q "pin HI_NGINX=${rebuilt}, and NGINX_IMAGE in the operator" "${t}/out" ||
+  fail "a stale follow pin not reported"
+pin_image hi/nginx latest 1.31.0 2026-11-21T00:00:00Z >/dev/null
+expect_fail run_watch "${w}/images" "${w}/watches"
+grep -q "has 1.31.0, the pin 1.30.8" "${t}/out" || fail "a newer version on a followed tag not reported"
+ok "watch follow fails on a newer version or a build STALE_DAYS newer on the pin's tag, not on each rebuild"
+
+opm_pin="$(pin_image opm v1.2.0 - -)"
+pin_image opm latest - - >/dev/null
+printf 'OPM=%s\n' "${opm_pin}" >"${w}/images"
+printf 'OPM release\n' >"${w}/watches"
+run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the newest release"
+newest="$(pin_image opm v1.10.0 - -)"
+expect_fail run_watch "${w}/images" "${w}/watches"
+grep -q "pin OPM=${newest}" "${t}/out" || fail "a newer release not offered"
+ok "watch release fails on a newer vX.Y.Z tag and offers it"
+
+ms_pin="$(pin_image microshift 4.22.0_a - -)"
+pin_image microshift 4.22.0_a-amd64 - - >/dev/null
+printf 'MICROSHIFT_4_22=%s\n' "${ms_pin}" >"${w}/images"
+printf 'MICROSHIFT minor\n' >"${w}/watches"
+run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the newest minor"
+pin_image microshift 5.0.0_b - - >/dev/null
+pin_image microshift 5.0.0_b-arm64 - - >/dev/null
+expect_fail run_watch "${w}/images" "${w}/watches"
+grep -q "pin one of these as MICROSHIFT_5_0" "${t}/out" && grep -qx "  5.0.0_b" "${t}/out" && ! grep -q "5.0.0_b-arm64" "${t}/out" ||
+  fail "a newer minor not offered as a new pin"
+ok "watch minor fails on a newer minor and offers its release tags as a new pin"
+
 read -r scan_go _ < <(sed -n 's/^GO=//p' "${root}/tools.lock")
 newer="$(awk -F. '{ printf "%s.%s.%d", $1, $2, $3 + 1 }' <<<"${scan_go}")"
 released golang.org/toolchain "v0.0.1-go${newer}.linux-amd64" 30
-# builder GO TAG pushes a builder image and prints it as images.lock pins one.
-builder() {
-  local ref
-  ref="$(crane mutate --insecure --env "GOLANG_VERSION=$1" -t "${registry}/hi/go:$2" "${registry}/sealhouse/tsa:rhtas-main-${commit:0:12}" 2>/dev/null)"
-  echo "${registry}/hi/go:$2@${ref#*@}"
-}
-pinned="$(builder "${scan_go}" 1.27-fips-builder)"
+built=2026-11-23T00:00:00Z
+pinned="$(pin_image hi/go 1.27-fips-builder "${scan_go}" "${built}" "GOLANG_VERSION=${scan_go}")"
+printf 'HI_GO_BUILDER=%s\n' "${pinned}" >"${w}/images"
+printf 'HI_GO_BUILDER follow GO in tools.lock\n' >"${w}/watches"
 : >"${t}/none"
-GO_BUILDER="${pinned}" "${hack}/watch-go.sh" "${t}/none" >/dev/null || fail "watch-go failed with nothing to fix"
-GO_BUILDER="$(builder "${newer}" other)" expect_fail "${hack}/watch-go.sh" "${t}/none"
+run_watch "${w}/images" "${w}/watches" "${t}/none" >/dev/null || fail "watch failed on Go with nothing to fix"
+printf 'HI_GO_BUILDER=%s\n' "$(pin_image hi/go other "${newer}" "${built}" "GOLANG_VERSION=${newer}")" >"${w}/off"
+expect_fail run_watch "${w}/off" "${w}/watches" "${t}/none"
 grep -q "builds with Go ${newer}, tools.lock scans with Go ${scan_go}" "${t}/out" || fail "a builder off tools.lock's Go not reported"
 printf '%s\n' "app: fix available: GO-2099-0002 in stdlib@v${scan_go}, fixed in v${newer} (example.com/app)" \
   "other: fix available: GO-2099-0002 in stdlib@v${scan_go}, fixed in v${newer} (example.com/other)" >"${t}/go-fix"
-GO_BUILDER="${pinned}" expect_fail "${hack}/watch-go.sh" "${t}/go-fix"
-grep -q "Go ${newer} fixes vulnerabilities" "${t}/out" && grep -q "GO-2099-0002 (Go ${newer}): app other" "${t}/out" || fail "the Go fix not reported"
-grep -q "1.27-fips-builder still has Go ${scan_go}" "${t}/out" || fail "the builder tag without the fix not reported"
-floating="$(builder "${newer}" 1.27-fips-builder)"
-GO_BUILDER="${pinned}" expect_fail "${hack}/watch-go.sh" "${t}/go-fix"
-grep -q "1.27-fips-builder has Go ${newer}: pin it as ${floating#*@}" "${t}/out" || fail "the builder with the fix not offered"
-ok "watch-go fails on a fix only a newer Go has, names the builder that has it, and on a builder off tools.lock's Go"
+expect_fail run_watch "${w}/images" "${w}/watches" "${t}/go-fix"
+grep -q "Go ${newer} fixes vulnerabilities" "${t}/out" && grep -q "GO-2099-0002 (Go ${newer}): app other" "${t}/out" ||
+  fail "the Go fix not reported"
+floating="$(pin_image hi/go 1.27-fips-builder "${newer}" "${built}" "GOLANG_VERSION=${newer}")"
+expect_fail run_watch "${w}/images" "${w}/watches" "${t}/go-fix"
+grep -q "pin HI_GO_BUILDER=${floating}, and GO in tools.lock" "${t}/out" || fail "the builder with the fix not offered"
+ok "watch fails on a fix only a newer Go has, offers the builder that has it, and on a builder off tools.lock's Go"
 
 # vuln-due: a fix waits vulns.lock's DAYS from its release, unless vulns.lock names it.
 released example.com/young v1.0.1 2
@@ -902,9 +966,10 @@ reset_log
 "${hack}/bump-pr.sh" timestamp-authority "${bad}" "${registry}/sealhouse/tsa@$(crane digest --insecure "${registry}/sealhouse/tsa:rhtas-main-${bad:0:12}")" rhtas/main >/dev/null 2>&1 ||
   fail "bump-pr refused a vulnerability whose fix is still baking"
 calls POST 'operator/pulls$' | grep -q . || fail "no bump while the fix bakes"
-GO_BUILDER="${pinned}" "${hack}/watch-go.sh" "${t}/go-fix" >/dev/null 2>&1 || fail "watch-go failed on a Go fix still baking"
+printf 'HI_GO_BUILDER none the Go rule alone\n' >"${w}/go-only"
+run_watch "${w}/images" "${w}/go-only" "${t}/go-fix" >/dev/null 2>&1 || fail "watch failed on a Go fix still baking"
 printf 'DAYS=7\n' >"${SEALHOUSE_VULNS}"
-ok "vuln-fix, bump-pr and watch-go all wait out a fix that is still baking"
+ok "vuln-fix, bump-pr and watch all wait out a fix that is still baking"
 
 # timer: at 10:10, wf-a ran for 08:45; wf-b ran for 09:00 and by hand at 10:06, neither of which is its 10:00;
 # wf-c's 23:45 was missed yesterday; the operator's 09:45 was cancelled.

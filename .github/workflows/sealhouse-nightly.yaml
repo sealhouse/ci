@@ -1,5 +1,5 @@
 # The alpha head on every cluster, the soak, vulnerability scans and rebuilds.
-# The scans and the MicroShift and Go watches run every night; the rest only when their inputs changed
+# The scans and the pin watch run every night; the rest only when their inputs changed
 # since their last green run, or that run is a week old. A dispatch other than the timer's runs everything.
 name: sealhouse-nightly
 run-name: ${{ inputs.timer }}
@@ -67,16 +67,13 @@ jobs:
           ci/hack/install-go.sh
       - name: Toolchain
         run: ci/hack/tools.sh
-      - name: MicroShift
-        run: ci/hack/watch-microshift.sh
-      # Go is updated by hand; module fixes go through the vulns job's PRs.
-      - name: Go
-        if: ${{ !cancelled() }}
+      # Pins are updated by hand; module fixes go through the vulns job's PRs.
+      - name: Pins
         env:
           FINDINGS: ${{ needs.vulns.outputs.go }}
         run: |
           base64 -d <<<"${FINDINGS}" >go-findings
-          ci/hack/watch-go.sh go-findings
+          ci/hack/watch.sh go-findings
 
   kind:
     needs: changes

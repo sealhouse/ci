@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# watch.sh [--check | FINDINGS] fails when an images.lock pin is stale by its watch.lock policy, or when Go needs
+# updating: HI_GO_BUILDER builds with another Go than tools.lock's, or a newer Go fixes a vulnerability the scans
+# reach. FINDINGS holds "<repo>: <vulncheck.sh summary line>" lines. --check only checks that watch.lock covers
+# images.lock, without the network.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+images="${WATCH_IMAGES:-${root}/images.lock}"
+watches="${WATCH_LOCK:-${root}/watch.lock}"
+stale_days="${STALE_DAYS:-7}"
+
+usage() { echo "usage: $0 [--check | FINDINGS]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+
+pin() { sed -n "s/^$1=//p" "${images}" | head -1; }
+
+# entries prints watch.lock's lines without comments.
+entries() { grep -vE '^(#|[[:space:]]*$)' "${watches}"; }
+
+# watch_line NAME prints the watch.lock line for NAME or its family.
+watch_line() {
+  entries | awk -v n="$1" '$1 == n || index(n, $1 "_") == 1 && substr(n, length($1) + 2) ~ /^[0-9]+_[0-9]+$/ { print; exit }'
+}
+
+check() {
+  local bad=0 name policy note
+  while IFS='=' read -r name _; do
+    [ -n "$(watch_line "${name}")" ] || { echo "watch.lock has no line for ${name} in images.lock" >&2; bad=1; }
+  done < <(grep -E '^[A-Z0-9_]+=' "${images}")
+  while read -r name policy note; do
+    grep -qE "^${name}(_[0-9]+_[0-9]+)?=" "${images}" ||
+      { echo "watch.lock names ${name}, which images.lock does not pin" >&2; bad=1; }
+    case "${policy}" in
+      follow | release) grep -qE "^${name}=" "${images}" || { echo "watch.lock: ${policy} needs a ${name}= pin" >&2; bad=1; } ;;
+      minor) ;;
+      none) [ -n "${note}" ] || { echo "watch.lock: ${name} is not watched without saying why" >&2; bad=1; } ;;
+      *) echo "watch.lock: ${name} has no policy ${policy}" >&2; bad=1 ;;
+    esac
+  done < <(entries)
+  return "${bad}"
+}
+
+# stale NAME REF NOTE reports the pin to take.
+stale() { echo "${1}: pin ${1}=${2}${3:+, and ${3}}" >&2; }
+
+# labels REF prints REF's version and build-date labels, - for one it lacks.
+labels() { crane config "$1" | jq -r '[.config.Labels.version // "-", .config.Labels["build-date"] // "-"] | @tsv'; }
+
+follow() {
+  local name="$1" ref="$2" note="$3" tagged="${2%@*}" pv="" pb="" lv="" lb="" behind newer
+  read -r pv pb < <(labels "${ref}") || true
+  read -r lv lb < <(labels "${tagged}") || true
+  for v in "${pv}" "${pb}" "${lv}" "${lb}"; do
+    [ -n "${v}" ] && [ "${v}" != - ] || { echo "${name}: ${ref} or ${tagged} has no version or build-date label" >&2; return 1; }
+  done
+  echo "${name}: pinned ${pv} built ${pb}, ${tagged} ${lv} built ${lb}"
+  behind=$((($(date -d "${lb}" +%s) - $(date -d "${pb}" +%s)) / 86400))
+  newer="$(printf '%s\n' "${pv}" "${lv}" | sort -V | tail -1)"
+  [ "${newer}" != "${pv}" ] || [ "${behind}" -ge "${stale_days}" ] || return 0
+  [ "${newer}" = "${pv}" ] || echo "${name}: ${tagged} has ${lv}, the pin ${pv}" >&2
+  [ "${behind}" -lt "${stale_days}" ] || echo "${name}: the pin is ${behind} days behind ${tagged}" >&2
+  stale "${name}" "${tagged}@$(crane digest "${tagged}")" "${note}"
+  return 1
+}
+
+release() {
+  local name="$1" note="$3" repo="${2%@*}" tag latest
+  tag="${repo##*:}" repo="${repo%:*}"
+  latest="$(crane ls "${repo}" | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+  echo "${name}: pinned ${tag}, newest release in ${repo} ${latest:-none}"
+  [ -n "${latest}" ] || { echo "${name}: ${repo} tags no release" >&2; return 1; }
+  [ "$(printf '%s\n' "${tag#v}" "${latest#v}" | sort -V | tail -1)" != "${tag#v}" ] || return 0
+  stale "${name}" "${repo}:${latest}@$(crane digest "${repo}:${latest}")" "${note}"
+  return 1
+}
+
+# minor FAMILY NOTE: release tags start with the version (4.22.0_...); -amd64 and -arm64 tags are their halves.
+minor() {
+  local family="$1" note="$2" line pinned repo tags latest
+  line="$(grep -E "^${family}_[0-9]+_[0-9]+=" "${images}" | sort -V | tail -1)"
+  pinned="$(sed -E "s/^${family}_([0-9]+)_([0-9]+)=.*/\1.\2/" <<<"${line}")"
+  repo="$(sed -E 's/^[^=]*=([^@]*):[^:@/]*@.*/\1/' <<<"${line}")"
+  tags="$(crane ls "${repo}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+_' | grep -vE -- '-(amd64|arm64)$')" || true
+  latest="$(sed -E 's/^([0-9]+\.[0-9]+)\..*/\1/' <<<"${tags}" | sort -uV | tail -1)"
+  echo "${family}: newest pinned ${pinned}, newest in ${repo} ${latest:-none}"
+  [ -n "${latest}" ] || { echo "${family}: ${repo} tags no release" >&2; return 1; }
+  [ "$(printf '%s\n' "${pinned}" "${latest}" | sort -V | tail -1)" != "${pinned}" ] || return 0
+  echo "${family}: ${repo} tags ${latest}; pin one of these as ${family}_${latest//./_}${note:+, and ${note}}:" >&2
+  grep -E "^${latest//./\\.}\." <<<"${tags}" | sed 's/^/  /' >&2
+  return 1
+}
+
+# go_watch [FINDINGS]: the builder's Go against tools.lock's, then fixes only a newer Go has.
+go_watch() {
+  local scan builder build fixes want
+  read -r scan _ < <(sed -n 's/^GO=//p' "${root}/tools.lock")
+  builder="$(pin HI_GO_BUILDER)"
+  build="$(crane config "${builder}" | jq -r '.config.Env[]' | sed -n 's/^GOLANG_VERSION=//p')"
+  echo "Go: the scans use ${scan}, the images build with ${build:-an unknown Go}"
+  local failed=0
+  if [ "${build}" != "${scan}" ]; then
+    echo "HI_GO_BUILDER in images.lock builds with Go ${build:-unknown}, tools.lock scans with Go ${scan}: pin both to one Go" >&2
+    failed=1
+  fi
+  [ -n "${1:-}" ] || return "${failed}"
+  # "<fixed> <osv> <repo>" for each finding a Go vulns.lock lets ci take fixes.
+  fixes="$("${root}/hack/vuln-due.sh" "$1" |
+    sed -nE 's/^([^:]+): fix available: ([^ ]+) in (stdlib|toolchain)@[^,]+, fixed in v?([^ ]+) .*$/\4 \2 \1/p' | sort -u)"
+  [ -n "${fixes}" ] || return "${failed}"
+  want="$(awk '{ print $1 }' <<<"${fixes}" | sort -V | tail -1)"
+  echo "Go ${want} fixes vulnerabilities the scans reach: update GO in tools.lock and HI_GO_BUILDER in images.lock" >&2
+  awk '{ repos[$2 " (Go " $1 ")"] = repos[$2 " (Go " $1 ")"] " " $3 } END { for (k in repos) printf "  %s:%s\n", k, repos[k] }' <<<"${fixes}" | sort >&2
+  return 1
+}
+
+if [ "${1:-}" = --check ]; then
+  check
+  echo "watch.lock covers images.lock"
+  exit 0
+fi
+failed=0
+check || failed=1
+while read -r name policy note <&3; do
+  case "${policy}" in
+    follow) follow "${name}" "$(pin "${name}")" "${note}" || failed=1 ;;
+    release) release "${name}" "$(pin "${name}")" "${note}" || failed=1 ;;
+    minor) minor "${name}" "${note}" || failed=1 ;;
+    none) echo "${name}: not watched: ${note}" ;;
+  esac
+done 3< <(entries)
+if grep -qE '^HI_GO_BUILDER=' "${images}"; then
+  go_watch "${1:-}" || failed=1
+fi
+exit "${failed}"
