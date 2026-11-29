@@ -12,6 +12,7 @@ on:
       - carries.lock
       - vulns.lock
       - schedule.lock
+      - watch.lock
       - README.md
       - report/**
       # Run only by ci's own workflows; test/test-repin-paths.sh keeps the callers off them.
@@ -43,8 +44,7 @@ on:
       - hack/trend-record.sh
       - hack/vuln-due.sh
       - hack/vuln-fix.sh
-      - hack/watch-go.sh
-      - hack/watch-microshift.sh
+      - hack/watch.sh
   workflow_dispatch:
 
 permissions: {}

@@ -30,7 +30,7 @@ jobs:
       - name: Syntax
         run: bash -n "${CI_DIR}"/hack/*.sh "${CI_DIR}"/test/*.sh
       - name: Locks
-        run: bash -c 'source "${CI_DIR}/hack/lib.sh" && carries_inventory "${CI_DIR}/carries.lock" >/dev/null && replaces_inventory "${CI_DIR}/replaces.lock" >/dev/null'
+        run: bash -c 'source "${CI_DIR}/hack/lib.sh" && carries_inventory "${CI_DIR}/carries.lock" >/dev/null && replaces_inventory "${CI_DIR}/replaces.lock" >/dev/null' && "${CI_DIR}/hack/watch.sh" --check
       - name: Fork sync
         run: '"${CI_DIR}/test/test-fork-sync.sh"'
       - name: Replaces
