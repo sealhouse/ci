@@ -12,15 +12,17 @@ gh api graphql -f q="org:${org} is:pr is:open" -f query='
   query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
     repository { name } number title url isDraft createdAt reviewDecision headRefName author { login }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-      ... on CheckRun { name status conclusion } ... on StatusContext { name: context state } } } } } } } } } } }' \
+      ... on CheckRun { name status conclusion completedAt } ... on StatusContext { name: context state createdAt } } } } } } } } } } }' \
   --jq '[.data.search.nodes[] | {repo: .repository.name, number, title, url, draft: .isDraft, created: .createdAt,
     review: (.reviewDecision // "NONE"), ref: .headRefName, author: .author.login,
     checks: ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [] | .[]
       | select(.name | test("sync-merge-guard|hand-off") | not)] as $c   # the guard fails on a sync PR by design
       | if ($c | length) == 0 then "NONE"
-        elif any($c[]; (.status // "COMPLETED") != "COMPLETED" or .state == "PENDING") then "PENDING"
+        elif any($c[]; ((.status // "COMPLETED") != "COMPLETED" and .conclusion == null) or .state == "PENDING") then "PENDING"
         elif any($c[]; (.conclusion // .state) | IN("SUCCESS", "SKIPPED", "NEUTRAL") | not) then "FAILURE"
-        else "SUCCESS" end)}] | sort_by(.repo, .number)' >"${work}/prs.json"
+        else "SUCCESS" end),
+    finished: ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [] | .[] | .completedAt // .createdAt // empty] | max)}]
+    | sort_by(.repo, .number)' >"${work}/prs.json"
 
 gh api --paginate "/orgs/${org}/repos?per_page=100" --jq '.[] | select(.archived | not) | .name' | sort >"${work}/repos"
 while read -r repo; do
@@ -36,15 +38,16 @@ jq -s 'add // [] | sort_by(.created)' "${work}"/runs-*.json >"${work}/all-runs.j
 jq '[.[] | select(.workflow == "sealhouse-timer.yaml" and .repo == "ci")]' "${work}/all-runs.json" >"${work}/timer.json"
 jq '[.[] | select((.workflow == "sealhouse-timer.yaml" and .repo == "ci") | not)]' "${work}/all-runs.json" >"${work}/runs.json"
 
-# bot-merge.sh merges these once they are green, so they wait on no one.
+# bot-merge.sh merges these once they are green, so they wait on no one unless one stays green and open for an hour.
 age='def selfmerge: .author == "sealhouse-bot" and (.ref | test("^(ci-pin|replaces|vulns|bump)/"));
+  def unmerged: selfmerge and .checks == "SUCCESS" and .finished != null and (now - (.finished | fromdateiso8601)) > 3600;
   def age: (now - (fromdateiso8601)) | if . < 3600 then "\(. / 60 | floor)m" elif . < 172800 then "\(. / 3600 | floor)h" else "\(. / 86400 | floor)d" end;'
 table() { local rows; rows="$(cat)"; if [ -n "${rows}" ]; then column -t -s $'\t' <<<"${rows}" | sed 's/^/  /'; else echo "  none"; fi; }
 
 echo "Needs a maintainer"
 {
-  jq -r "${age}"' .[] | select((.draft | not) and (((.review == "REVIEW_REQUIRED" or .review == "CHANGES_REQUESTED") and (selfmerge | not)) or .checks == "FAILURE" or .checks == "ERROR"))
-    | [ "\(.repo)#\(.number)", (if .review == "REVIEW_REQUIRED" then "review" elif .review == "CHANGES_REQUESTED" then "changes" else "checks " + (.checks | ascii_downcase) end),
+  jq -r "${age}"' .[] | select((.draft | not) and (((.review == "REVIEW_REQUIRED" or .review == "CHANGES_REQUESTED") and (selfmerge | not)) or .checks == "FAILURE" or .checks == "ERROR" or unmerged))
+    | [ "\(.repo)#\(.number)", (if unmerged then "bot not merging" elif .review == "REVIEW_REQUIRED" then "review" elif .review == "CHANGES_REQUESTED" then "changes" else "checks " + (.checks | ascii_downcase) end),
         .author, (.created | age), .title, .url ] | @tsv' "${work}/prs.json"
   jq -r "${age}"' .[] | select(.status == "waiting") | [.repo, "run waiting", .name, (.created | age), .branch, .url] | @tsv' "${work}/runs.json"
 } | table

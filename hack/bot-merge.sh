@@ -66,7 +66,8 @@ while read -r number ref sha author; do
     continue
   fi
   checks="$(gh_api GET "/repos/${full}/commits/${sha}/check-runs?per_page=100" | jq '[.check_runs[] | select(.name | contains("hand-off") | not)]')"
-  if [ "$(jq length <<<"${checks}")" -eq 0 ] || [ "$(jq '[.[] | select(.status != "completed")] | length' <<<"${checks}")" -gt 0 ]; then
+  # GitHub can leave a finished check in_progress, so its conclusion says it is done.
+  if [ "$(jq length <<<"${checks}")" -eq 0 ] || [ "$(jq '[.[] | select(.status != "completed" and .conclusion == null)] | length' <<<"${checks}")" -gt 0 ]; then
     echo "${repo}: PR ${number} (${ref}) is waiting for its checks"
     waiting="${number}"
     continue
