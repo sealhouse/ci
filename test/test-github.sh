@@ -331,7 +331,11 @@ merge_with "[$(botpr 4 "ci-pin/${p40:0:12}" 'sealhouse-bot[bot]')]" \
   "$(jq -nc --argjson c "$(signed "${pin_msg}")" --argjson f "[${good_pin}]" --argjson g "${green}" \
     '{pr_commits: {"4": $c}, pr_files: {"4": $f}, checks: ($g + [{name: "pr / hand-off", status: "in_progress", conclusion: null}])}')"
 calls PUT 'pulls/4/merge$' | grep -q . || fail "the hand-off that asked for the run held the merge"
-ok "bot-merge waits for an open sync PR and for a merge GitHub refuses, but not for the hand-off"
+merge_with "[$(botpr 4 "ci-pin/${p40:0:12}" 'sealhouse-bot[bot]')]" \
+  "$(jq -nc --argjson c "$(signed "${pin_msg}")" --argjson f "[${good_pin}]" --argjson g "${green}" \
+    '{pr_commits: {"4": $c}, pr_files: {"4": $f}, checks: ($g + [{name: "sync-merge-guard / sync-merge-guard", status: "in_progress", conclusion: "success"}])}')"
+calls PUT 'pulls/4/merge$' | grep -q . || fail "a check GitHub left in_progress with a conclusion held the merge"
+ok "bot-merge waits for an open sync PR and for a merge GitHub refuses, but not for the hand-off or a finished check left in_progress"
 
 # On a fork, a green bot PR rhtas/main has moved past is brought up to date, the oldest first and one at a time.
 stale_with() { # PULLS BEHIND [EXTRA_STATE]
