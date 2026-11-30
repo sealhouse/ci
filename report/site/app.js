@@ -349,6 +349,29 @@ function soak() {
   $("soak-table").append(el("p", { class: "small", text: `Times are ${zone}.` }));
 }
 
+// built prints a version with its build day, as the watch saw it.
+const built = (v, b) => (v ? (b ? `${v} built ${b.slice(0, 10)}` : v) : "–");
+
+function stalePins() {
+  return (rollup.pins || []).filter((p) => p.state === "stale" || p.state === "error");
+}
+
+function pins() {
+  const all = rollup.pins || [];
+  if (!all.length) return empty($("pins"), "Appears after the first nightly that records its watch.");
+  const state = (p) => {
+    const [cls, icon, word] = p.state === "ok" ? ["good", "✓", "current"] : p.state === "stale" ? ["warning", "!", "update"] : ["critical", "✕", "cannot check"];
+    return el("span", { class: `status ${cls}`, title: p.problem || word }, el("i", { "aria-hidden": "true", text: icon }), ` ${word}`);
+  };
+  const watched = all.filter((p) => p.state !== "unwatched");
+  table($("pins"), ["Pin", "Pinned", "Newest", "State", "Take"], watched.map((p) => [p.pin, built(p.pinned, p.pinned_built),
+    built(p.latest, p.latest_built), state(p), p.take ? el("code", { text: p.take }) : "–"]), [], [4]);
+  const notes = watched.filter((p) => p.problem).map((p) => el("li", { text: p.problem }));
+  if (notes.length) $("pins").append(el("ul", { class: "small" }, ...notes));
+  const off = all.filter((p) => p.state === "unwatched").map((p) => p.pin);
+  $("pins").append(el("p", { class: "small", text: `Checked ${stamp(all[0].date)} ${zone}.${off.length ? ` Not watched: ${off.join(", ")}.` : ""}` }));
+}
+
 function waitingPrs() {
   return rollup.open_prs.filter((p) => p.repo === "ci" || !p.author.endsWith("[bot]"));
 }
@@ -363,6 +386,9 @@ function attention() {
   const night = rollup.nightly[rollup.nightly.length - 1];
   const broke = night ? Object.entries(night.jobs).filter(([, c]) => c === "failure").map(([n]) => n) : [];
   if (broke.length) item("critical", "✕", `Last nightly, ${night.date}: ${broke.length} stage${broke.length === 1 ? "" : "s"} failed`, "#reliability", broke.join(", "));
+  const stale = stalePins();
+  if (stale.length) item("warning", "!", `${stale.length} image pin${stale.length === 1 ? "" : "s"} to update, listed below`, null,
+    stale.map((p) => (p.state === "stale" ? `${p.pin}: ${built(p.pinned, p.pinned_built)}, newest ${built(p.latest, p.latest_built)}` : `${p.pin}: ${p.problem}`)).join(" · "));
   const dates = [...new Set(rollup.behind.map((b) => b.date))].sort();
   const behind = rollup.behind.filter((b) => b.date === dates[dates.length - 1] && b.behind);
   if (behind.length) item("warning", "!", `${behind.length} fork${behind.length === 1 ? "" : "s"} behind upstream`, "#forks",
@@ -377,7 +403,7 @@ function attention() {
   if (w) item("warning", "!", `${w} pull request${w === 1 ? "" : "s"} waiting on a person, listed below`);
   const gaps = rollup.days.slice(-7).filter((d) => d.status !== "ok").length;
   if (gaps) item("warning", "!", `No good report for ${gaps} of the last 7 days`, null, "see report coverage below");
-  if (!items.length) item("good", "✓", "Nothing needs attention: every failed step has recovered, the last nightly passed, every fork is up to date and has its replaces, and no pull request waits on a person.");
+  if (!items.length) item("good", "✓", "Nothing needs attention: every failed step has recovered, the last nightly passed, every image pin is current, every fork is up to date and has its replaces, and no pull request waits on a person.");
   $("attention").replaceChildren(...items);
 }
 
@@ -535,6 +561,7 @@ function render() {
   carries();
   replaces();
   waiting();
+  pins();
 }
 
 function theme() {

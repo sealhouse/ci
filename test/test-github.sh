@@ -862,9 +862,16 @@ run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the t
 pin_image hi/nginx latest 1.30.8 2026-11-26T00:00:00Z >/dev/null
 run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on a rebuild under STALE_DAYS"
 rebuilt="$(pin_image hi/nginx latest 1.30.8 2026-11-27T00:00:00Z)"
+rm -f "${w}/rows"
+export WATCH_ROWS="${w}/rows"
 expect_fail run_watch "${w}/images" "${w}/watches"
+unset WATCH_ROWS
 grep -q "the pin is 7 days behind" "${t}/out" && grep -q "pin HI_NGINX=${rebuilt}, and NGINX_IMAGE in the operator" "${t}/out" ||
   fail "a stale follow pin not reported"
+[ "$(head -1 "${w}/rows")" = "$(printf 'date\tpin\tpolicy\tstate\tpinned\tpinned_built\tlatest\tlatest_built\ttake\tproblem')" ] &&
+  [ "$(tail -n +2 "${w}/rows" | cut -f2-9)" = "$(printf 'HI_NGINX\tfollow\tstale\t1.30.8\t2026-11-20T00:00:00Z\t1.30.8\t2026-11-27T00:00:00Z\t%s' "${rebuilt}")" ] &&
+  tail -n +2 "${w}/rows" | cut -f10 | grep -q "the pin is 7 days behind.*; HI_NGINX: pin HI_NGINX=" ||
+  fail "a stale follow pin's row: $(cat "${w}/rows")"
 pin_image hi/nginx latest 1.31.0 2026-11-21T00:00:00Z >/dev/null
 expect_fail run_watch "${w}/images" "${w}/watches"
 grep -q "has 1.31.0, the pin 1.30.8" "${t}/out" || fail "a newer version on a followed tag not reported"
@@ -874,7 +881,11 @@ opm_pin="$(pin_image opm v1.2.0 - -)"
 pin_image opm latest - - >/dev/null
 printf 'OPM=%s\n' "${opm_pin}" >"${w}/images"
 printf 'OPM release\n' >"${w}/watches"
+rm -f "${w}/rows"
+export WATCH_ROWS="${w}/rows"
 run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the newest release"
+unset WATCH_ROWS
+[ "$(tail -n +2 "${w}/rows" | cut -f2-10)" = "$(printf 'OPM\trelease\tok\tv1.2.0\t\tv1.2.0\t\t\t')" ] || fail "a current release pin's row: $(cat "${w}/rows")"
 newest="$(pin_image opm v1.10.0 - -)"
 expect_fail run_watch "${w}/images" "${w}/watches"
 grep -q "pin OPM=${newest}" "${t}/out" || fail "a newer release not offered"

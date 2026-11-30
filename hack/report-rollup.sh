@@ -73,6 +73,8 @@ jq -s '
       baking: ([.vulns[] | select(.osv != "" and .fixed != "" and (.due // "") > .date[:10])] | unique_by([.repo, .osv]) | length),
       nofix: ([.vulns[] | select(.osv != "" and .fixed == "")] | unique_by([.repo, .osv]) | length),
       repos: ([.vulns[].repo] | unique | length)}],
+    # The pins as the last watch saw them.
+    pins: ([$ok[] | select((.watch // []) | length > 0)] | last | if . then .watch | (map(.date) | max) as $l | map(select(.date == $l)) else [] end),
     behind: [[$ok[].snapshot] | group_by(.at[:10])[] | max_by(.at) as $s | $s.behind[] | {date: $s.at[:10], repo, behind,
       age_hours: hours(.oldest_at; $s.at)}],
     open_prs: ($ok[-1].snapshot.open_prs // []),

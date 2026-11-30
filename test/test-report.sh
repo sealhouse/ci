@@ -121,7 +121,7 @@ git -C "${cat_dir}" add alpha
 commit "${cat_dir}" "$(at '05:00')" "alpha: op.v0.1.0-alpha.2" >/dev/null
 bare "${cat_dir}" "${gitroot}/sealhouse/pqc-catalog.git" main
 
-# ci, with the soak and vulnerability trend branches.
+# ci, with the soak, vulnerability and watch trend branches.
 ci_dir="${t}/w/ci"
 git init -q -b main "${ci_dir}"
 printf '# <fork> <upstream PR> <carried head> [remove | replaced-by <PR>]\nsigstore-go 7 %s\nsigstore-go 8 %s remove\nsigstore-go 9 %s replaced-by 10\n' \
@@ -142,7 +142,18 @@ printf 'date\trepo\tosv\tmodule\tversion\tfixed\tdue\n%s\ttimestamp-authority\tG
   "$(iso "$(at '09:00')")" "$(iso "$(at '09:00')")" "$(iso "$(at '09:00')")" "$(iso "$(at '09:00')")" "$(iso "$(at '09:00')")" >"${ci_dir}/vuln-trend.tsv"
 git -C "${ci_dir}" add vuln-trend.tsv
 commit "${ci_dir}" "$(at '09:00')" "Record vuln-trend.tsv" >/dev/null
-bare "${ci_dir}" "${gitroot}/sealhouse/ci.git" main soak-trend vuln-trend
+# Two watches in the day, the second with a stale pin, and one the day before.
+git -C "${ci_dir}" switch -q -c watch-trend main
+{
+  printf 'date\tpin\tpolicy\tstate\tpinned\tpinned_built\tlatest\tlatest_built\ttake\tproblem\n'
+  printf '%s\tHI_CORE_RUNTIME\tfollow\tok\t2.43\t2026-02-01T00:00:00Z\t2.43\t2026-02-03T00:00:00Z\t\t\n' "$(iso "$(at '-1 day 08:50')")"
+  printf '%s\tHI_CORE_RUNTIME\tfollow\tok\t2.43\t2026-02-01T00:00:00Z\t2.43\t2026-02-03T00:00:00Z\t\t\n' "$(iso "$(at '01:00')")"
+  printf '%s\tHI_CORE_RUNTIME\tfollow\tstale\t2.43\t2026-02-01T00:00:00Z\t2.43\t2026-03-09T00:00:00Z\tr/hi/core-runtime:latest@sha256:aa\tHI_CORE_RUNTIME: the pin is 36 days behind r/hi/core-runtime:latest\n' "$(iso "$(at '08:50')")"
+  printf '%s\tREGISTRY\tnone\tunwatched\t\t\t\t\t\t\n' "$(iso "$(at '08:50')")"
+} >"${ci_dir}/watch-trend.tsv"
+git -C "${ci_dir}" add watch-trend.tsv
+commit "${ci_dir}" "$(at '08:50')" "Record watch-trend.tsv" >/dev/null
+bare "${ci_dir}" "${gitroot}/sealhouse/ci.git" main soak-trend vuln-trend watch-trend
 
 # The image the day's merge lane pushed for K.
 crane append --insecure -f <(tar -cf - -T /dev/null) -t "${REPORT_REGISTRY}/sealhouse/tsa:rhtas-main-${k:0:12}" >/dev/null 2>&1
@@ -229,7 +240,10 @@ jq -e '(.soak | map(.csv)) == ["op.v0.1.0-alpha.2"] and (.vulns | map([.repo, .o
   [["timestamp-authority", "GO-2026-1", "v1.1.0", "2026-03-10"], ["timestamp-authority", "GO-2026-2", "", ""], ["timestamp-authority", "GO-2026-3", "v1.0.1", "2026-03-15"],
    ["secure-sign-pqc-operator", "GO-2026-4", "v1.0.1", null], ["secure-sign-pqc-operator", "", "", ""]]' "${r}" >/dev/null ||
   fail "trends: $(jq -c '[.soak, .vulns]' "${r}")"
-ok "the soak and vulnerability trends give the day's rows"
+jq -e '[.watch[] | "\(.date[11:16]) \(.pin) \(.state)"] == ["01:00 HI_CORE_RUNTIME ok", "08:50 HI_CORE_RUNTIME stale", "08:50 REGISTRY unwatched"]
+  and (.watch[1] | .take == "r/hi/core-runtime:latest@sha256:aa" and .latest_built == "2026-03-09T00:00:00Z")' "${r}" >/dev/null ||
+  fail "watch: $(jq -c .watch "${r}")"
+ok "the soak, vulnerability and watch trends give the day's rows"
 jq -e '.snapshot.alpha == "op.v0.1.0-alpha.2" and .snapshot.behind == [
   {repo: "sigstore-go", behind: 0, oldest_at: null}, {repo: "timestamp-authority", behind: 1, oldest_at: "2026-03-11T06:00:00Z"}]
   and ([.snapshot.open_prs[] | "\(.repo)#\(.pr) \(.kind)"] == ["secure-sign-pqc-operator#6 bump"])' "${r}" >/dev/null ||
@@ -263,7 +277,7 @@ ok "a rerun of the same day gives the same report, but for the run and the snaps
 
 "${hack}/report-collect.sh" 2026-03-01 "${out}/2026-03-01.json"
 jq -e '.status == "ok" and .syncs == [] and .images == [] and .prs == [] and .alphas == [] and .runs == [] and .nightly == []
-  and .soak == [] and .vulns == []' "${out}/2026-03-01.json" >/dev/null || fail "quiet day"
+  and .soak == [] and .vulns == [] and .watch == []' "${out}/2026-03-01.json" >/dev/null || fail "quiet day"
 ok "a quiet day still gets a report, with nothing in it"
 
 REPORT_NOW="$(iso "$(at '18:00')")" "${hack}/report-collect.sh" "${day}" "${out}/so-far.json"
@@ -332,6 +346,9 @@ mv "${t}/early.json" "${daily}/${day}.json"
 "${hack}/report-rollup.sh" "${daily}" "${ru}"
 jq -e '.vulns == [{date: "2026-03-10", fix: 2, baking: 1, nofix: 1, repos: 2}]' "${ru}" >/dev/null || fail "two scans: $(jq -c .vulns "${ru}")"
 ok "a day with two scans counts the last, so a fix found in the first and merged before the second is gone"
+jq -e '[.pins[] | "\(.pin) \(.state) \(.take)"] == ["HI_CORE_RUNTIME stale r/hi/core-runtime:latest@sha256:aa", "REGISTRY unwatched "]' "${ru}" >/dev/null ||
+  fail "pins: $(jq -c .pins "${ru}")"
+ok "the pins are the last watch's rows, with the image to take for a stale one"
 jq '.nightly = [.nightly[0] | .id = 899 | .conclusion = "failure" | .created_at = "2026-03-10T02:00:00Z" | .url = "https://github.example/runs/899"]
   + .nightly' "${daily}/${day}.json" >"${t}/rerun.json"
 mv "${t}/rerun.json" "${daily}/${day}.json"

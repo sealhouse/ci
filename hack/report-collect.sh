@@ -72,7 +72,7 @@ done
 git clone -q --filter=blob:none --no-checkout -b main "${git_base}/${operator}.git" "${work}/${operator}"
 git clone -q --filter=blob:none --no-checkout -b main "${git_base}/pqc-catalog.git" "${work}/pqc-catalog"
 git clone -q --filter=blob:none --no-checkout -b main "${git_base}/ci.git" "${work}/ci"
-for b in soak-trend vuln-trend; do
+for b in soak-trend vuln-trend watch-trend; do
   rc=0
   git -C "${work}/ci" ls-remote -q --exit-code origin "refs/heads/${b}" >/dev/null || rc=$?
   case "${rc}" in
@@ -215,6 +215,7 @@ trend() {
 }
 soak="$(trend soak-trend soak-trend.tsv)"
 vulns="$(trend vuln-trend vuln-trend.tsv)"
+watch="$(trend watch-trend watch-trend.tsv)"
 
 # pull_state SLUG N FORK prints upstream PR N's state, beside the head carries.lock says FORK carries.
 carry_lock="$(git -C "${work}/ci" show HEAD:carries.lock 2>/dev/null | grep -vE '^\s*(#|$)' || true)"
@@ -305,14 +306,14 @@ jq -n --arg day "${day}" --arg from "${from}" --arg to "${to}" \
   --arg now "${REPORT_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
   --slurpfile syncs "${j}/syncs" --slurpfile images "${j}/images" --slurpfile prs "${j}/prs" \
   --slurpfile alphas "${j}/alphas" --slurpfile nightly "${j}/nightly" --slurpfile runs "${j}/runs" \
-  --slurpfile behind "${j}/behind" --slurpfile carries "${j}/carries" --slurpfile replaces "${j}/replaces" --argjson soak "${soak:-[]}" --argjson vulns "${vulns:-[]}" \
+  --slurpfile behind "${j}/behind" --slurpfile carries "${j}/carries" --slurpfile replaces "${j}/replaces" --argjson soak "${soak:-[]}" --argjson vulns "${vulns:-[]}" --argjson watch "${watch:-[]}" \
   --argjson open "${open_prs}" --arg alpha "${alpha_now}" '{
     schema: 1, date: $day, status: "ok", partial: ($now < $to or any($runs[0][]; .status != "completed")), window: {from: $from, to: $to},
     run: {id: $run_id, url: $run_url, ci: $ci, collected_at: $now},
     syncs: ($syncs | sort_by(.repo, .pr)), images: ($images | sort_by(.at, .repo)),
     prs: ($prs | sort_by(.repo, .pr)), alphas: ($alphas | sort_by(.at)),
     runs: $runs[0], nightly: ($nightly | sort_by(.created_at)),
-    soak: $soak, vulns: $vulns,
+    soak: $soak, vulns: $vulns, watch: $watch,
     snapshot: {at: $now, alpha: $alpha, behind: ($behind | sort_by(.repo)), carries: ($carries | sort_by(.repo)),
       replaces: ($replaces | sort_by(.module)), open_prs: $open}
   }' >"${work}/report.json"

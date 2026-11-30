@@ -2,13 +2,16 @@
 # watch.sh [--check | FINDINGS] fails when an images.lock pin is stale by its watch.lock policy, or when Go needs
 # updating: HI_GO_BUILDER builds with another Go than tools.lock's, or a newer Go fixes a vulnerability the scans
 # reach. FINDINGS holds "<repo>: <vulncheck.sh summary line>" lines. --check only checks that watch.lock covers
-# images.lock, without the network.
+# images.lock, without the network. WATCH_ROWS names a TSV file that gets a row per pin, for the report.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 images="${WATCH_IMAGES:-${root}/images.lock}"
 watches="${WATCH_LOCK:-${root}/watch.lock}"
 stale_days="${STALE_DAYS:-7}"
+rows="${WATCH_ROWS:-}"
+now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+problems=""
 
 usage() { echo "usage: $0 [--check | FINDINGS]" >&2; exit 2; }
 [ $# -le 1 ] || usage
@@ -41,37 +44,63 @@ check() {
   return "${bad}"
 }
 
+# problem TEXT reports TEXT and keeps it for the pin's row.
+problem() { echo "$1" >&2; problems="${problems:+${problems}; }$1"; }
+
+# row PIN POLICY STATE PINNED PINNED_BUILT LATEST LATEST_BUILT TAKE writes PIN's row with the problems kept for it.
+row() {
+  local p="${problems}"
+  problems=""
+  [ -n "${rows}" ] || return 0
+  [ -s "${rows}" ] || printf 'date\tpin\tpolicy\tstate\tpinned\tpinned_built\tlatest\tlatest_built\ttake\tproblem\n' >"${rows}"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${now}" "$@" "${p//$'\t'/ }" >>"${rows}"
+}
+
 # stale NAME REF NOTE reports the pin to take.
-stale() { echo "${1}: pin ${1}=${2}${3:+, and ${3}}" >&2; }
+stale() { problem "${1}: pin ${1}=${2}${3:+, and ${3}}"; }
 
 # labels REF prints REF's version and build-date labels, - for one it lacks.
 labels() { crane config "$1" | jq -r '[.config.Labels.version // "-", .config.Labels["build-date"] // "-"] | @tsv'; }
 
 follow() {
-  local name="$1" ref="$2" note="$3" tagged="${2%@*}" pv="" pb="" lv="" lb="" behind newer
+  local name="$1" ref="$2" note="$3" tagged="${2%@*}" pv="" pb="" lv="" lb="" behind newer take
   read -r pv pb < <(labels "${ref}") || true
   read -r lv lb < <(labels "${tagged}") || true
   for v in "${pv}" "${pb}" "${lv}" "${lb}"; do
-    [ -n "${v}" ] && [ "${v}" != - ] || { echo "${name}: ${ref} or ${tagged} has no version or build-date label" >&2; return 1; }
+    [ -n "${v}" ] && [ "${v}" != - ] || {
+      problem "${name}: ${ref} or ${tagged} has no version or build-date label"
+      row "${name}" follow error "${pv}" "${pb}" "${lv}" "${lb}" ""
+      return 1
+    }
   done
   echo "${name}: pinned ${pv} built ${pb}, ${tagged} ${lv} built ${lb}"
   behind=$((($(date -d "${lb}" +%s) - $(date -d "${pb}" +%s)) / 86400))
   newer="$(printf '%s\n' "${pv}" "${lv}" | sort -V | tail -1)"
-  [ "${newer}" != "${pv}" ] || [ "${behind}" -ge "${stale_days}" ] || return 0
-  [ "${newer}" = "${pv}" ] || echo "${name}: ${tagged} has ${lv}, the pin ${pv}" >&2
-  [ "${behind}" -lt "${stale_days}" ] || echo "${name}: the pin is ${behind} days behind ${tagged}" >&2
-  stale "${name}" "${tagged}@$(crane digest "${tagged}")" "${note}"
+  if [ "${newer}" = "${pv}" ] && [ "${behind}" -lt "${stale_days}" ]; then
+    row "${name}" follow ok "${pv}" "${pb}" "${lv}" "${lb}" ""
+    return 0
+  fi
+  [ "${newer}" = "${pv}" ] || problem "${name}: ${tagged} has ${lv}, the pin ${pv}"
+  [ "${behind}" -lt "${stale_days}" ] || problem "${name}: the pin is ${behind} days behind ${tagged}"
+  take="${tagged}@$(crane digest "${tagged}")"
+  stale "${name}" "${take}" "${note}"
+  row "${name}" follow stale "${pv}" "${pb}" "${lv}" "${lb}" "${take}"
   return 1
 }
 
 release() {
-  local name="$1" note="$3" repo="${2%@*}" tag latest
+  local name="$1" note="$3" repo="${2%@*}" tag latest take
   tag="${repo##*:}" repo="${repo%:*}"
   latest="$(crane ls "${repo}" | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
   echo "${name}: pinned ${tag}, newest release in ${repo} ${latest:-none}"
-  [ -n "${latest}" ] || { echo "${name}: ${repo} tags no release" >&2; return 1; }
-  [ "$(printf '%s\n' "${tag#v}" "${latest#v}" | sort -V | tail -1)" != "${tag#v}" ] || return 0
-  stale "${name}" "${repo}:${latest}@$(crane digest "${repo}:${latest}")" "${note}"
+  [ -n "${latest}" ] || { problem "${name}: ${repo} tags no release"; row "${name}" release error "${tag}" "" "" "" ""; return 1; }
+  if [ "$(printf '%s\n' "${tag#v}" "${latest#v}" | sort -V | tail -1)" = "${tag#v}" ]; then
+    row "${name}" release ok "${tag}" "" "${latest}" "" ""
+    return 0
+  fi
+  take="${repo}:${latest}@$(crane digest "${repo}:${latest}")"
+  stale "${name}" "${take}" "${note}"
+  row "${name}" release stale "${tag}" "" "${latest}" "" "${take}"
   return 1
 }
 
@@ -84,10 +113,14 @@ minor() {
   tags="$(crane ls "${repo}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+_' | grep -vE -- '-(amd64|arm64)$')" || true
   latest="$(sed -E 's/^([0-9]+\.[0-9]+)\..*/\1/' <<<"${tags}" | sort -uV | tail -1)"
   echo "${family}: newest pinned ${pinned}, newest in ${repo} ${latest:-none}"
-  [ -n "${latest}" ] || { echo "${family}: ${repo} tags no release" >&2; return 1; }
-  [ "$(printf '%s\n' "${pinned}" "${latest}" | sort -V | tail -1)" != "${pinned}" ] || return 0
-  echo "${family}: ${repo} tags ${latest}; pin one of these as ${family}_${latest//./_}${note:+, and ${note}}:" >&2
+  [ -n "${latest}" ] || { problem "${family}: ${repo} tags no release"; row "${family}" minor error "${pinned}" "" "" "" ""; return 1; }
+  if [ "$(printf '%s\n' "${pinned}" "${latest}" | sort -V | tail -1)" = "${pinned}" ]; then
+    row "${family}" minor ok "${pinned}" "" "${latest}" "" ""
+    return 0
+  fi
+  problem "${family}: ${repo} tags ${latest}; pin one of these as ${family}_${latest//./_}${note:+, and ${note}}:"
   grep -E "^${latest//./\\.}\." <<<"${tags}" | sed 's/^/  /' >&2
+  row "${family}" minor stale "${pinned}" "" "${latest}" "" "${repo}:$(grep -E "^${latest//./\\.}\." <<<"${tags}" | sort -V | tail -1)"
   return 1
 }
 
@@ -100,18 +133,26 @@ go_watch() {
   echo "Go: the scans use ${scan}, the images build with ${build:-an unknown Go}"
   local failed=0
   if [ "${build}" != "${scan}" ]; then
-    echo "HI_GO_BUILDER in images.lock builds with Go ${build:-unknown}, tools.lock scans with Go ${scan}: pin both to one Go" >&2
+    problem "HI_GO_BUILDER in images.lock builds with Go ${build:-unknown}, tools.lock scans with Go ${scan}: pin both to one Go"
     failed=1
   fi
-  [ -n "${1:-}" ] || return "${failed}"
+  [ -n "${1:-}" ] || { go_row "${build}" "${scan}" "${failed}" ""; return "${failed}"; }
   # "<fixed> <osv> <repo>" for each finding a Go vulns.lock lets ci take fixes.
   fixes="$("${root}/hack/vuln-due.sh" "$1" |
     sed -nE 's/^([^:]+): fix available: ([^ ]+) in (stdlib|toolchain)@[^,]+, fixed in v?([^ ]+) .*$/\4 \2 \1/p' | sort -u)"
-  [ -n "${fixes}" ] || return "${failed}"
+  [ -n "${fixes}" ] || { go_row "${build}" "${scan}" "${failed}" ""; return "${failed}"; }
   want="$(awk '{ print $1 }' <<<"${fixes}" | sort -V | tail -1)"
-  echo "Go ${want} fixes vulnerabilities the scans reach: update GO in tools.lock and HI_GO_BUILDER in images.lock" >&2
+  problem "Go ${want} fixes vulnerabilities the scans reach: update GO in tools.lock and HI_GO_BUILDER in images.lock"
   awk '{ repos[$2 " (Go " $1 ")"] = repos[$2 " (Go " $1 ")"] " " $3 } END { for (k in repos) printf "  %s:%s\n", k, repos[k] }' <<<"${fixes}" | sort >&2
+  go_row "${build}" "${scan}" 1 "${want}"
   return 1
+}
+
+# go_row BUILD SCAN FAILED WANT writes Go's row: the images' Go against the scans' and the Go a fix needs.
+go_row() {
+  local state=ok
+  [ "$3" = 0 ] || state=stale
+  row Go go "${state}" "${1:-unknown}" "" "${4:-$2}" "" "${4:+Go $4}"
 }
 
 if [ "${1:-}" = --check ]; then
@@ -126,7 +167,7 @@ while read -r name policy note <&3; do
     follow) follow "${name}" "$(pin "${name}")" "${note}" || failed=1 ;;
     release) release "${name}" "$(pin "${name}")" "${note}" || failed=1 ;;
     minor) minor "${name}" "${note}" || failed=1 ;;
-    none) echo "${name}: not watched: ${note}" ;;
+    none) echo "${name}: not watched: ${note}"; row "${name}" none unwatched "" "" "" "" "" ;;
   esac
 done 3< <(entries)
 if grep -qE '^HI_GO_BUILDER=' "${images}"; then
