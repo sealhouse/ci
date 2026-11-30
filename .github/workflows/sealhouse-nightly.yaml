@@ -59,6 +59,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Scripts
         run: |
@@ -73,7 +75,19 @@ jobs:
           FINDINGS: ${{ needs.vulns.outputs.go }}
         run: |
           base64 -d <<<"${FINDINGS}" >go-findings
-          ci/hack/watch.sh go-findings
+          WATCH_ROWS=watch-rows.tsv ci/hack/watch.sh go-findings
+      - name: Record
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s watch-rows.tsv ] || exit 0
+          if git -C ci fetch -q origin watch-trend; then
+            { cat watch-rows.tsv; git -C ci show FETCH_HEAD:watch-trend.tsv | tail -n +2; } >watch-trend.tsv
+          else
+            cp watch-rows.tsv watch-trend.tsv
+          fi
+          ci/hack/trend-record.sh watch-trend watch-trend.tsv
 
   kind:
     needs: changes
