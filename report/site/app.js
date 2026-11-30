@@ -183,8 +183,9 @@ function tiles() {
   const ok = days.filter((d) => d.status === "ok");
   const sum = (k) => ok.reduce((a, d) => a + (d[k] || 0), 0);
   const prs = sum("prs"), hands = sum("hands_off");
-  const recent = rollup.alphas.slice(-10).flatMap((a) => a.components.filter((c) => c.upstream && c.upstream.count))
-    .map((c) => c.hours.newest_to_alpha);
+  // Most alphas are rebuilds that ship no upstream commit, so take the last ten updates that did.
+  const updates = rollup.alphas.flatMap((a) => a.components.filter((c) => c.upstream && c.upstream.count).map((c) => ({ a, c }))).slice(-10);
+  const recent = updates.map((u) => u.c.hours.newest_to_alpha);
   const lead = median(recent);
   const note = ok.length === days.length ? `last ${days.length} days` : `last ${days.length} days, ${ok.length} reported`;
   const tile = (cls, label, value, sub) =>
@@ -192,7 +193,8 @@ function tiles() {
       el("div", { class: "note", text: sub }));
   $("tiles").replaceChildren(
     tile("lead", "Median upstream commit to alpha", lead == null ? "–" : hoursText(lead),
-      recent.length ? `over the last ${recent.length} component updates` : "appears once an alpha ships an upstream change"),
+      recent.length ? `over the last ${recent.length} component update${recent.length === 1 ? "" : "s"}, newest ${dateIn(updates.at(-1).a.at)}`
+        : "appears once an alpha ships an upstream change"),
     tile("", "Upstream commits synced", fmt(sum("upstream_commits")), note),
     tile("", "Images built", fmt(sum("images")), note),
     tile("", "Alphas published", fmt(sum("alphas")), note),
