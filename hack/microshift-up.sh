@@ -15,7 +15,7 @@ port="${MICROSHIFT_API_PORT:-}"
 context=microshift-sealhouse
 kubeconfig="${root}/.state/microshift.kubeconfig"
 lvm_volume="${name}-lvm"
-lvm_size="${MICROSHIFT_LVM_SIZE:-4G}"
+lvm_size="${MICROSHIFT_LVM_SIZE:-8G}"
 lvmlocal="${root}/.state/microshift-lvmlocal.conf"
 vg=myvg1
 
@@ -35,9 +35,9 @@ if [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' "${name}" 2>/de
   loop="$(docker run --rm --privileged -v /dev:/dev -v "${lvm_volume}:/lvm" \
     -e SIZE="${lvm_size}" --entrypoint /bin/bash "${image}" -c '
       set -euo pipefail
-      [ -f /lvm/disk.img ] || truncate --size="${SIZE}" /lvm/disk.img
+      truncate --size=">${SIZE}" /lvm/disk.img
       dev="$(losetup -j /lvm/disk.img | cut -d: -f1 | head -1)"
-      [ -n "${dev}" ] || dev="$(losetup --find --show --nooverlap /lvm/disk.img)"
+      if [ -n "${dev}" ]; then losetup -c "${dev}"; else dev="$(losetup --find --show --nooverlap /lvm/disk.img)"; fi
       echo "${dev}"')"
   mkdir -p "${root}/.state"
   printf '%s\n' \
@@ -59,6 +59,7 @@ if [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' "${name}" 2>/de
           vgcreate -f -y "${VG}" "${LOOP}" >/dev/null
         fi
       fi
+      pvresize "${LOOP}" >/dev/null
       vgs "${VG}" >/dev/null'
 
   udev_masks=()
