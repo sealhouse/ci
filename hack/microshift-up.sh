@@ -15,7 +15,9 @@ port="${MICROSHIFT_API_PORT:-}"
 context=microshift-sealhouse
 kubeconfig="${root}/.state/microshift.kubeconfig"
 lvm_volume="${name}-lvm"
-lvm_size="${MICROSHIFT_LVM_SIZE:-8G}"
+# The 4.20 and 4.21 images' TopoLVM keeps 10G of the volume group spare;
+# the file is sparse, so the 10G free beyond that costs only what is used.
+lvm_size="${MICROSHIFT_LVM_SIZE:-20G}"
 lvmlocal="${root}/.state/microshift-lvmlocal.conf"
 vg=myvg1
 
