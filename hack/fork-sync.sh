@@ -81,13 +81,27 @@ last_sync() {
   g log --first-parent --merges --format=%H --grep="^${sync_subject}" -1 "$1"
 }
 
+# trailers COMMIT KEY prints the values of COMMIT's KEY trailers. A GitHub squash puts
+# Signed-off-by and Co-authored-by in a paragraph of their own, under the commit's trailers.
+trailers() {
+  g log -1 --format=%B "$1" |
+    awk '
+      /^$/ { if (n) { para[++p] = cur; cur = ""; n = 0 }; next }
+      { cur = cur $0 "\n"; n++; if ($0 !~ /^(Signed-off-by|Co-authored-by): /) other[p + 1] = 1 }
+      END {
+        if (n) { para[++p] = cur }
+        last = para[p]
+        if (p > 2 && !other[p]) { last = para[p - 1] last }
+        printf "carry\n\n%s", last
+      }' |
+    g interpret-trailers --parse | sed -n "s/^$2: //p"
+}
+
 # ci_pin_of COMMIT prints a <drop> carry's Ci-Pin trailer.
-ci_pin_of() { g log -1 --format='%(trailers:key=Ci-Pin,valueonly)' "$1" | grep -v '^$' || true; }
+ci_pin_of() { trailers "$1" Ci-Pin; }
 
 # go_gets COMMIT prints a <drop> carry's Go-Get trailers as "<dir> <module>@<version>".
-go_gets() {
-  g log -1 --format='%(trailers:key=Go-Get,separator=%x0a)' "$1" | sed -n 's/^Go-Get: //p'
-}
+go_gets() { trailers "$1" Go-Get; }
 
 # carries BRANCH prints the branch's carries, oldest first.
 carries() {
@@ -116,12 +130,12 @@ check_labels() {
         bad=1
       fi
     elif [[ "${subject}" == "UPSTREAM: <drop>: "* ]]; then
-      local trailers
-      trailers="$(g log -1 --format='%(trailers:key=Go-Get,key=Go-Replaces,key=Ci-Pin)' "${c}" | grep -v '^$' || true)"
-      if [ -z "${trailers}" ] && g log -1 --format=%b "${c}" | grep -qE '^(Go-Get|Go-Replaces|Ci-Pin): '; then
-        echo "<drop> carry $(g rev-parse --short "${c}") has Go-Get, Go-Replaces or Ci-Pin lines outside its message's last paragraph, so git does not read them as trailers: ${subject}" >&2
+      local found
+      found="$(for k in Go-Get Go-Replaces Ci-Pin; do trailers "${c}" "${k}" | sed "s/^/${k}: /"; done)"
+      if [ -z "${found}" ] && g log -1 --format=%b "${c}" | grep -qE '^(Go-Get|Go-Replaces|Ci-Pin): '; then
+        echo "<drop> carry $(g rev-parse --short "${c}") has Go-Get, Go-Replaces or Ci-Pin lines above its message's trailers, so git does not read them as trailers: ${subject}" >&2
         bad=1
-      elif [ -z "${trailers}" ] || grep -vqE "${goget_re}" <<<"${trailers}"; then
+      elif [ -z "${found}" ] || grep -vqE "${goget_re}" <<<"${found}"; then
         echo "<drop> carry $(g rev-parse --short "${c}") needs Go-Get: <dir> <module>@vX.Y.Z, Go-Replaces: replaces.lock or Ci-Pin: <commit> trailers to regenerate it: ${subject}" >&2
         bad=1
       fi
@@ -224,7 +238,7 @@ regenerate() {
       go -C "${work}/${dir}" mod tidy >/dev/null 2>&1 ||
       { echo "go get ${module}@${want} in ${dir} failed on ${upstream_branch} $(g rev-parse --short "${tip}")" >&2; return 1; }
   done < <(go_gets "${c}")
-  if g log -1 --format='%(trailers:key=Go-Replaces,valueonly)' "${c}" | grep -qx 'replaces.lock'; then
+  if trailers "${c}" Go-Replaces | grep -qx 'replaces.lock'; then
     "${root}/hack/apply-replaces.sh" "${work}" ||
       { echo "apply-replaces.sh failed on ${upstream_branch} $(g rev-parse --short "${tip}")" >&2; return 1; }
   fi
