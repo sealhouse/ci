@@ -58,9 +58,12 @@ echo midstream >"${fork}/MIDSTREAM"
 git -C "${fork}" add MIDSTREAM
 git -C "${fork}" commit -q -m "UPSTREAM: <carry>: midstream file"
 go -C "${fork}" get example.com/dep@v1.1.0 2>/dev/null
+# Laid out as a GitHub squash merge leaves it, with the sign-off in its own paragraph.
 git -C "${fork}" commit -q -am "UPSTREAM: <drop>: Bump example.com/dep to v1.1.0 for GO-2026-0000
 
-Go-Get: . example.com/dep@v1.1.0"
+Go-Get: . example.com/dep@v1.1.0
+
+Signed-off-by: test <test@example.com>"
 git -C "${fork}" switch -q main
 "${sync}" --check "${fork}" >/dev/null || fail "--check refused a Go-Get <drop> carry"
 
@@ -168,9 +171,17 @@ git -C "${fork}" commit -q -m "UPSTREAM: <drop>: Bump example.com/dep to v1.2.0
 
 Go-Get: . example.com/dep@v1.2.0
 
+Bumps the module for its fix.
+
 Signed-off-by: test <test@example.com>"
 if pr_check pr; then fail "--check --since passed a Go-Get line outside the trailer paragraph"; fi
-grep -q 'outside its message.s last paragraph' "${t}/err" || fail "unexpected --check error: $(cat "${t}/err")"
+grep -q 'above its message.s trailers' "${t}/err" || fail "unexpected --check error: $(cat "${t}/err")"
+git -C "${fork}" commit -q --amend -m "UPSTREAM: <drop>: Bump example.com/dep to v1.2.0
+
+Go-Get: . example.com/dep@v1.2.0
+
+Signed-off-by: test <test@example.com>"
+pr_check pr || fail "--check --since refused Go-Get above a GitHub squash's Signed-off-by paragraph: $(cat "${t}/err")"
 git -C "${fork}" commit -q --amend -m "UPSTREAM: <drop>: Bump example.com/dep to v1.2.0
 
 Go-Get: . example.com/dep@v1.2.0
@@ -183,7 +194,7 @@ git -C "${fork}" switch -q main
 git -C "${fork}" branch -q -D pr
 "${sync}" "${fork}" >/dev/null
 pr_check rhtas/sync || fail "--check --since refused a sync PR: $(cat "${t}/err")"
-echo "ok: the PR lane's check refuses a Go-Get line outside the trailers, and passes a sync PR"
+echo "ok: the PR lane's check refuses a Go-Get line outside the trailers, takes a GitHub squash's sign-off paragraph, and passes a sync PR"
 
 # 7. Ci-Pin carries: only the last survives a sync, and it follows its trailer.
 git -C "${fork}" branch -q -D rhtas/sync
