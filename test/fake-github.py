@@ -70,11 +70,15 @@ class H(BaseHTTPRequestHandler):
         up = re.match(r"/pulls/(\d+)$", rest)
         if method == "GET" and up and f"{m.group(1)}#{up.group(1)}" in state.get("upstream_pulls", {}):
             return self.reply(200, state["upstream_pulls"][f"{m.group(1)}#{up.group(1)}"])
+        one = re.match(r"/actions/runs/(\d+)$", rest)
+        if method == "GET" and one:
+            run = [r for r in state.get("runs_by_repo", {}).get(repo, []) if r.get("id") == int(one.group(1))]
+            return self.reply(200, run[0]) if run else self.reply(404, {})
         wf = re.match(r"/actions/workflows/([^/]+)/runs$", rest)
         if method == "GET" and wf and q.get("created", [""])[0].startswith(">="):
             since, event = q["created"][0][2:], q.get("event", [None])[0]
             runs = [r for r in state.get("runs_by_repo", {}).get(repo, []) if r["path"].endswith("/" + wf.group(1))
-                    and r["created_at"] >= since and event in (None, r["event"])]
+                    and r["created_at"] >= since and event in (None, r["event"]) and r.get("id") not in state.get("unlisted_runs", [])]
             return self.page(runs, "workflow_runs")
         if method == "GET" and "pulls_by_repo" in state:
             if rest == "/pulls" and q.get("state") == ["all"]:

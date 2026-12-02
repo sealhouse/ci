@@ -1273,7 +1273,11 @@ grep -q 'needs its wait' "${t}/out" && [ -z "$(calls POST /dispatches)" ] || fai
 GH_TOKEN=ci-token GITHUB_RUN_ID=9 TIMER_CHAINED=true TIMER_NOW=2026-11-23T10:10:00Z expect_fail "${hack}/timer-next.sh"
 grep -q 'cannot find run 9' "${t}/out" || fail "timer-next without its own run: $(cat "${t}/out")"
 GH_TOKEN=ci-token GITHUB_RUN_ID=9 TIMER_NOW=2026-11-23T10:10:00Z "${hack}/timer-next.sh" >/dev/null || fail "timer-next refused a run started by hand"
-ok "timer-next stops the chain when a link did not wait, and needs its own run only for a link"
+state "$(jq -n --argjson ci "[$(lrun 5 'timer link' in_progress 2026-11-23T09:55:00Z)]" '{runs_by_repo: {ci: $ci}, unlisted_runs: [5]}')"
+reset_log
+GH_TOKEN=ci-token GITHUB_RUN_ID=5 TIMER_CHAINED=true TIMER_NOW=2026-11-23T10:10:00Z "${hack}/timer-next.sh" >"${t}/next.out" ||
+  fail "timer-next needs its run in the day's list"
+ok "timer-next stops the chain when a link did not wait, and needs its own run only for a link, asked for by id"
 
 state "$(jq -n --argjson ci "[$(lrun 5 'timer link' completed 2026-11-23T09:55:00Z)]" '{runs_by_repo: {ci: $ci}}')"
 reset_log
