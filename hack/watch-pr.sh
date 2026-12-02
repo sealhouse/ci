@@ -77,9 +77,26 @@ retarget_repo() {
   mapfile -t moved < <(sort -u "${work}/moved")
 }
 
+# close_pr FULL NUMBER BRANCH WHY comments WHY on a watch PR, closes it and deletes its branch.
+close_pr() {
+  jq -n --arg b "$4" '{body: $b}' | gh_api POST "/repos/$1/issues/$2/comments" - >/dev/null
+  jq -n '{state: "closed"}' | gh_api PATCH "/repos/$1/pulls/$2" - >/dev/null
+  gh_api DELETE "/repos/$1/git/refs/heads/$3" >/dev/null
+}
+
+# supersede REPO NUMBER closes REPO's watch PRs that PR NUMBER, on branch name, supersedes.
+supersede() {
+  local open f
+  while read -r open f; do
+    [ -n "${open}" ] || continue
+    close_pr "${gh_org}/$1" "${open}" "${f}" "Superseded by #$2, which takes what the watch now finds."
+    echo "$1: closed PR ${open} (${f}), which PR $2 (${name}) supersedes"
+  done <<<"${others}"
+}
+
 # open_pr REPO TREE TITLE BODY commits TREE's changes to REPO's main as a watch PR, or closes REPO's watch PRs when it has none.
 open_pr() {
-  local repo="$1" tree="$2" title="$3" body="$4" full="${gh_org}/$1" pulls name open sha bad new pr specs=() f
+  local repo="$1" tree="$2" title="$3" body="$4" full="${gh_org}/$1" pulls name others open sha bad new pr number stale="" specs=() f
   GH_TOKEN="$(gh_app_token "${BOT_APP_ID:?}" "${BOT_APP_KEY:?}" '{"contents":"write","pull_requests":"write","workflows":"write"}' "${repo}")"
   export GH_TOKEN
   pulls="$(gh_api GET "/repos/${full}/pulls?state=open&per_page=100" | jq '[.[] | select(.base.ref == "main" and (.head.ref | startswith("watch/")))]')"
@@ -88,21 +105,21 @@ open_pr() {
   else
     name="watch/$(git -C "${tree}" diff | sha256sum | cut -c1-12)"
   fi
-  while read -r open f; do
-    [ -n "${open}" ] || continue
-    jq -n '{state: "closed"}' | gh_api PATCH "/repos/${full}/pulls/${open}" - >/dev/null
-    gh_api DELETE "/repos/${full}/git/refs/heads/${f}" >/dev/null
-    if [ -n "${name}" ]; then
-      echo "${repo}: closed PR ${open} (${f}), which ${name} supersedes"
-    else
+  others="$(jq -r --arg n "${name}" '.[] | select(.head.ref != $n) | "\(.number) \(.head.ref)"' <<<"${pulls}")"
+  if [ -z "${name}" ]; then
+    while read -r open f; do
+      [ -n "${open}" ] || continue
+      close_pr "${full}" "${open}" "${f}" "Nothing is left to take: main already has what this PR moves."
       echo "${repo}: closed PR ${open} (${f}), as nothing is left to take"
-    fi
-  done < <(jq -r --arg n "${name}" '.[] | select(.head.ref != $n) | "\(.number) \(.head.ref)"' <<<"${pulls}")
-  [ -n "${name}" ] || { echo "${repo}: nothing to take"; return 0; }
+    done <<<"${others}"
+    echo "${repo}: nothing to take"
+    return 0
+  fi
   read -r open sha < <(jq -r --arg n "${name}" '.[] | select(.head.ref == $n) | "\(.number) \(.head.sha)"' <<<"${pulls}") || true
   if [ -n "${open}" ]; then
     # A PR its base has moved away from cannot merge: open it again on the new base.
     if [ "$(gh_api GET "/repos/${full}/pulls/${open}" | jq -r .mergeable)" != false ]; then
+      supersede "${repo}" "${open}"
       bad="$(gh_api GET "/repos/${full}/commits/${sha}/check-runs?per_page=100" |
         jq -r '[.check_runs[] | select((.name | contains("hand-off") | not) and .status == "completed" and .conclusion != "success" and .conclusion != "skipped") | .name] | join(", ")')"
       if [ -n "${bad}" ]; then
@@ -112,9 +129,9 @@ open_pr() {
       echo "${repo}: ${name} is open as PR ${open}"
       return 0
     fi
-    jq -n '{state: "closed"}' | gh_api PATCH "/repos/${full}/pulls/${open}" - >/dev/null
-    gh_api DELETE "/repos/${full}/git/refs/heads/${name}" >/dev/null
+    close_pr "${full}" "${open}" "${name}" "This no longer merges into main, so the watch opens it again on main."
     echo "${repo}: closed PR ${open} (${name}), which no longer merges"
+    stale="${open}"
   fi
   while read -r f; do
     specs+=("${f}=${tree}/${f}")
@@ -123,7 +140,11 @@ open_pr() {
   jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
   pr="$(jq -n --arg t "${title}" --arg h "${name}" --arg d "${body}" '{title: $t, head: $h, base: "main", body: $d}' |
     gh_api POST "/repos/${full}/pulls" -)"
-  echo "${repo}: PR $(jq -r .number <<<"${pr}"): ${title}"
+  number="$(jq -r .number <<<"${pr}")"
+  echo "${repo}: PR ${number}: ${title}"
+  [ -z "${stale}" ] || jq -n --arg b "Opened again on main as #${number}." '{body: $b}' |
+    gh_api POST "/repos/${full}/issues/${stale}/comments" - >/dev/null
+  supersede "${repo}" "${number}"
 }
 
 took=() body="" want=""
