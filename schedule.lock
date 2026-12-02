@@ -6,5 +6,6 @@ ci sealhouse-sync.yaml 00:45,06:45,12:45,18:45 finish=true
 ci sealhouse-bump-update.yaml 00:45,06:45,12:45,18:45
 ci sealhouse-replaces.yaml 07:30
 ci sealhouse-nightly.yaml 08:45
+ci sealhouse-watch.yaml 10:15
 ci sealhouse-report.yaml *:00
 secure-sign-pqc-operator sealhouse-resilience.yaml 09:45 long=true

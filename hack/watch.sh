@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# watch.sh [--check | FINDINGS] fails when an images.lock pin is stale by its watch.lock policy, or when Go needs
-# updating: HI_GO_BUILDER builds with another Go than tools.lock's, or a newer Go fixes a vulnerability the scans
-# reach. FINDINGS holds "<repo>: <vulncheck.sh summary line>" lines. --check only checks that watch.lock covers
-# images.lock, without the network. WATCH_ROWS names a TSV file that gets a row per pin, for the report.
+# watch.sh [--check | FINDINGS] reports each images.lock pin that is stale by its watch.lock policy, and Go when it
+# needs updating: HI_GO_BUILDER builds with another Go than tools.lock's, or a newer Go fixes a vulnerability the scans
+# reach. FINDINGS holds "<repo>: <vulncheck.sh summary line>" lines. It fails only when it cannot tell, or watch.lock
+# does not cover images.lock; --check only checks that, without the network. WATCH_ROWS names a TSV file that gets a
+# row per pin, for the report and watch-pr.sh.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,6 +21,15 @@ pin() { sed -n "s/^$1=//p" "${images}" | head -1; }
 
 # entries prints watch.lock's lines without comments.
 entries() { grep -vE '^(#|[[:space:]]*$)' "${watches}"; }
+
+# targets NOTE prints the <repo>:<path> words a note starts with: the other files that pin the image.
+targets() {
+  local w
+  for w in $1; do
+    [[ "${w}" =~ ^[a-z0-9-]+:[^[:space:]]+$ ]] || break
+    echo "${w}"
+  done
+}
 
 # watch_line NAME prints the watch.lock line for NAME or its family.
 watch_line() {
@@ -40,6 +50,15 @@ check() {
       none) [ -n "${note}" ] || { echo "watch.lock: ${name} is not watched without saying why" >&2; bad=1; } ;;
       *) echo "watch.lock: ${name} has no policy ${policy}" >&2; bad=1 ;;
     esac
+    while IFS=: read -r repo path; do
+      [ "${policy}" != minor ] && [ "${policy}" != none ] ||
+        { echo "watch.lock: ${name} is ${policy}, so it cannot name ${repo}:${path}" >&2; bad=1; }
+      case "${repo}" in
+        ci) compgen -G "${root}/${path}" >/dev/null || { echo "watch.lock: ${name} names ci:${path}, which matches no file" >&2; bad=1; } ;;
+        secure-sign-pqc-operator) ;;
+        *) echo "watch.lock: ${name} names ${repo}, where watch-pr.sh opens no PRs" >&2; bad=1 ;;
+      esac
+    done < <(targets "${note}")
   done < <(entries)
   return "${bad}"
 }
@@ -57,7 +76,7 @@ row() {
 }
 
 # stale NAME REF NOTE reports the pin to take.
-stale() { problem "${1}: pin ${1}=${2}${3:+, and ${3}}"; }
+stale() { problem "${1}: pin ${1}=${2}${3:+ (${3})}"; }
 
 # labels REF prints REF's version and build-date labels, - for one it lacks.
 labels() { crane config "$1" | jq -r '[.config.Labels.version // "-", .config.Labels["build-date"] // "-"] | @tsv'; }
@@ -85,7 +104,6 @@ follow() {
   take="${tagged}@$(crane digest "${tagged}")"
   stale "${name}" "${take}" "${note}"
   row "${name}" follow stale "${pv}" "${pb}" "${lv}" "${lb}" "${take}"
-  return 1
 }
 
 release() {
@@ -101,12 +119,11 @@ release() {
   take="${repo}:${latest}@$(crane digest "${repo}:${latest}")"
   stale "${name}" "${take}" "${note}"
   row "${name}" release stale "${tag}" "" "${latest}" "" "${take}"
-  return 1
 }
 
 # minor FAMILY NOTE: release tags start with the version (4.22.0_...); -amd64 and -arm64 tags are their halves.
 minor() {
-  local family="$1" note="$2" line pinned repo tags latest
+  local family="$1" note="$2" line pinned repo tags latest tag
   line="$(grep -E "^${family}_[0-9]+_[0-9]+=" "${images}" | sort -V | tail -1)"
   pinned="$(sed -E "s/^${family}_([0-9]+)_([0-9]+)=.*/\1.\2/" <<<"${line}")"
   repo="$(sed -E 's/^[^=]*=([^@]*):[^:@/]*@.*/\1/' <<<"${line}")"
@@ -120,8 +137,8 @@ minor() {
   fi
   problem "${family}: ${repo} tags ${latest}; pin one of these as ${family}_${latest//./_}${note:+, and ${note}}:"
   grep -E "^${latest//./\\.}\." <<<"${tags}" | sed 's/^/  /' >&2
-  row "${family}" minor stale "${pinned}" "" "${latest}" "" "${repo}:$(grep -E "^${latest//./\\.}\." <<<"${tags}" | sort -V | tail -1)"
-  return 1
+  tag="$(grep -E "^${latest//./\\.}\." <<<"${tags}" | sort -V | tail -1)"
+  row "${family}" minor stale "${pinned}" "" "${latest}" "" "${repo}:${tag}@$(crane digest "${repo}:${tag}")"
 }
 
 # go_watch [FINDINGS]: the builder's Go against tools.lock's, then fixes only a newer Go has.
@@ -131,24 +148,24 @@ go_watch() {
   builder="$(pin HI_GO_BUILDER)"
   build="$(crane config "${builder}" | jq -r '.config.Env[]' | sed -n 's/^GOLANG_VERSION=//p')"
   echo "Go: the scans use ${scan}, the images build with ${build:-an unknown Go}"
-  local failed=0
+  local drift=0
   if [ "${build}" != "${scan}" ]; then
     problem "HI_GO_BUILDER in images.lock builds with Go ${build:-unknown}, tools.lock scans with Go ${scan}: pin both to one Go"
-    failed=1
+    drift=1
   fi
-  [ -n "${1:-}" ] || { go_row "${build}" "${scan}" "${failed}" ""; return "${failed}"; }
+  [ -n "${1:-}" ] || { go_row "${build}" "${scan}" "${drift}" ""; return 0; }
   # "<fixed> <osv> <repo>" for each finding a Go vulns.lock lets ci take fixes.
   fixes="$("${root}/hack/vuln-due.sh" "$1" |
-    sed -nE 's/^([^:]+): fix available: ([^ ]+) in (stdlib|toolchain)@[^,]+, fixed in v?([^ ]+) .*$/\4 \2 \1/p' | sort -u)"
-  [ -n "${fixes}" ] || { go_row "${build}" "${scan}" "${failed}" ""; return "${failed}"; }
+    sed -nE 's/^([^:]+): fix available: ([^ ]+) in (stdlib|toolchain)@[^,]+, fixed in v?([^ ]+) .*$/\4 \2 \1/p' | sort -u)" ||
+    { problem "Go: vuln-due.sh cannot date the scans' Go fixes"; go_row "${build}" "${scan}" "${drift}" ""; return 1; }
+  [ -n "${fixes}" ] || { go_row "${build}" "${scan}" "${drift}" ""; return 0; }
   want="$(awk '{ print $1 }' <<<"${fixes}" | sort -V | tail -1)"
   problem "Go ${want} fixes vulnerabilities the scans reach: update GO in tools.lock and HI_GO_BUILDER in images.lock"
   awk '{ repos[$2 " (Go " $1 ")"] = repos[$2 " (Go " $1 ")"] " " $3 } END { for (k in repos) printf "  %s:%s\n", k, repos[k] }' <<<"${fixes}" | sort >&2
   go_row "${build}" "${scan}" 1 "${want}"
-  return 1
 }
 
-# go_row BUILD SCAN FAILED WANT writes Go's row: the images' Go against the scans' and the Go a fix needs.
+# go_row BUILD SCAN DRIFT WANT writes Go's row: the images' Go against the scans' and the Go a fix needs.
 go_row() {
   local state=ok
   [ "$3" = 0 ] || state=stale

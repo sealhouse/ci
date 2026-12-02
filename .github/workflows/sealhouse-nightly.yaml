@@ -1,5 +1,5 @@
 # The alpha head on every cluster, the soak, vulnerability scans and rebuilds.
-# The scans and the pin watch run every night; the rest only when their inputs changed
+# The scans run every night; the rest only when their inputs changed
 # since their last green run, or that run is a week old. A dispatch other than the timer's runs everything.
 name: sealhouse-nightly
 run-name: ${{ inputs.timer }}
@@ -53,41 +53,6 @@ jobs:
         run: |
           ci/hack/nightly-state.sh plan ci state pqc-catalog/alpha/head.env images next 2> >(tee -a "${GITHUB_STEP_SUMMARY}" >&2) >>"${GITHUB_OUTPUT}"
           echo "next=$(base64 -w0 next)" >>"${GITHUB_OUTPUT}"
-
-  watch:
-    needs: vulns
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - name: Scripts
-        run: |
-          git clone -q "https://github.com/${GITHUB_REPOSITORY}.git" ci
-          git -C ci checkout -q --detach "${GITHUB_SHA}"
-          ci/hack/install-go.sh
-      - name: Toolchain
-        run: ci/hack/tools.sh
-      # Pins are updated by hand; module fixes go through the vulns job's PRs.
-      - name: Pins
-        env:
-          FINDINGS: ${{ needs.vulns.outputs.go }}
-        run: |
-          base64 -d <<<"${FINDINGS}" >go-findings
-          WATCH_ROWS=watch-rows.tsv ci/hack/watch.sh go-findings
-      - name: Record
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ -s watch-rows.tsv ] || exit 0
-          if git -C ci fetch -q origin watch-trend; then
-            { cat watch-rows.tsv; git -C ci show FETCH_HEAD:watch-trend.tsv | tail -n +2; } >watch-trend.tsv
-          else
-            cp watch-rows.tsv watch-trend.tsv
-          fi
-          ci/hack/trend-record.sh watch-trend watch-trend.tsv
 
   kind:
     needs: changes
@@ -213,8 +178,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
-    outputs:
-      go: ${{ steps.scan.outputs.go }}
     steps:
       - name: Scripts
         run: |
@@ -224,7 +187,6 @@ jobs:
       - name: Toolchain
         run: ci/hack/tools.sh
       - name: Scan
-        id: scan
         run: |
           failed=0
           now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -240,10 +202,6 @@ jobs:
               failed=1
             fi
           done <repos
-          for summary in out/*/summary; do
-            [ -f "${summary}" ] && sed "s#^#$(basename "$(dirname "${summary}")"): #" "${summary}"
-          done | grep -E '^[^:]+: fix available: [^ ]+ in (stdlib|toolchain)@' >go-findings || true
-          echo "go=$(base64 -w0 go-findings)" >>"${GITHUB_OUTPUT}"
           exit "${failed}"
       - name: Record
         if: ${{ !cancelled() }}

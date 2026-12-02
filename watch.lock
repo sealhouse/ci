@@ -4,11 +4,12 @@
 # release: stale once the repository tags a newer vX.Y.Z release.
 # minor: stale once the repository tags a minor newer than the family's newest, which is pinned as a new line.
 # none: not watched; the note says why.
-# For a watched pin the note names where else it is pinned, to update with it.
-HI_GO_BUILDER follow GO in tools.lock; the job image in secure-sign-pqc-operator's sealhouse-resilience.yaml
+# A follow or release note may start with <repo>:<path> words, ci's or secure-sign-pqc-operator's files that also pin
+# the image, a path being a glob: watch-pr.sh moves them with the pin, ci's in the pin's PR and the operator's once ci has it.
+HI_GO_BUILDER follow secure-sign-pqc-operator:.github/workflows/sealhouse-resilience.yaml moves with GO in tools.lock
 HI_CORE_RUNTIME follow
-HI_NGINX follow NGINX_IMAGE in secure-sign-pqc-operator's versions/<version>/images.env
-OPM release
+HI_NGINX follow secure-sign-pqc-operator:versions/*/images.env
+OPM release ci:olm/kustomization.yaml
 KIND_NODE none each kind release names its node images: they move with KIND in tools.lock
 REGISTRY none the local test registry, which ships nothing
 MICROSHIFT minor

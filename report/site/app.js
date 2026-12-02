@@ -360,7 +360,7 @@ function stalePins() {
 
 function pins() {
   const all = rollup.pins || [];
-  if (!all.length) return empty($("pins"), "Appears after the first nightly that records its watch.");
+  if (!all.length) return empty($("pins"), "Appears after the first watch that records its pins.");
   const state = (p) => {
     const [cls, icon, word] = p.state === "ok" ? ["good", "✓", "current"] : p.state === "stale" ? ["warning", "!", "update"] : ["critical", "✕", "cannot check"];
     return el("span", { class: `status ${cls}`, title: p.problem || word }, el("i", { "aria-hidden": "true", text: icon }), ` ${word}`);

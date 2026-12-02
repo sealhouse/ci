@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # vuln-fix.sh REPO BASE SUMMARY opens a PR on REPO's BASE taking every module vulncheck.sh's SUMMARY
-# has a fix for to its fixed version, once vulns.lock lets ci take it. Go's own fixes (stdlib, toolchain) are a manual Go update.
+# has a fix for to its fixed version, once vulns.lock lets ci take it. Go's own fixes (stdlib, toolchain) go through watch-pr.sh.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

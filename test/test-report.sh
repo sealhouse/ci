@@ -170,7 +170,7 @@ state "$(jq -n \
     $(pr rhtas/sync 0000 'sealhouse-sync[bot]' "$(iso "$(at '01:00')")" "$(iso "$(at '01:30')")" '' '' 6 'Sync')]" \
   --argjson op "[$(pr bump/2.0-tsa-image-x "${o3}" 'sealhouse-bot[bot]' "$(iso "$(at '03:30')")" "$(iso "$(at '04:00')")" "$(iso "$(at '04:00')")" "${o3}" 5 'Bump'),
     $(pr bump/2.0-tsa-image-y 1111 'sealhouse-bot[bot]' "$(iso "$(at '06:00')")" '' '' '' 6 'Bump open')]" \
-  --argjson ci "[$(pr feature-a 2222 dev "$(iso "$(at '-1 day')")" "$(iso "$(at '00:00')")" "$(iso "$(at '00:00')")" 2222 3 'At midnight'),
+  --argjson ci "[$(pr watch/0123456789ab 2222 dev "$(iso "$(at '-1 day')")" "$(iso "$(at '00:00')")" "$(iso "$(at '00:00')")" 2222 3 'At midnight'),
     $(pr feature-b 3333 dev "$(iso "$(at '-1 day')")" "$(iso "$(at '+1 day 00:00')")" "$(iso "$(at '+1 day 00:00')")" 3333 4 'Next midnight'),
     $(pr feature-c 4444 dev "$(iso "$(at '-1 day')")" "$(iso "$(at '-1 day')")" "$(iso "$(at '-1 day')")" 4444 2 'Day before')]" \
   --argjson tsaruns "[$(run 101 sealhouse-merge push rhtas/main "${merge}" "$(iso "$(at '02:10')")" "$(iso "$(at '02:20')")" failure),
@@ -220,7 +220,7 @@ jq -e --arg k "${k}" '.images | length == 1 and .[0].repo == "timestamp-authorit
   and .[0].pushed and (.[0].digest | startswith("sha256:")) and .[0].at == "2026-03-10T03:20:00Z"' "${r}" >/dev/null || fail "images: $(jq -c .images "${r}")"
 ok "an image is the merge lane's push, found by its tag; a failed merge run pushes none"
 jq -e '[.prs[] | "\(.repo)#\(.pr) \(.kind) \(.merged) \(.hands_off) \(.approved_by | join(","))"] == [
-  "ci#3 other true false ", "secure-sign-pqc-operator#5 bump true false maint",
+  "ci#3 watch true false ", "secure-sign-pqc-operator#5 bump true false maint",
   "timestamp-authority#6 sync false true ", "timestamp-authority#7 sync true true "]' "${r}" >/dev/null || fail "prs: $(jq -c '[.prs[] | [.repo, .pr, .hands_off, .approved_by]]' "${r}")"
 ok "PRs closed in the day, across pages: an event at 00:00:00 is in its day, the next midnight is not; bot approvals do not count"
 jq -e --arg k "${k}" --arg o3 "${o3}" '.alphas == [{csv: "op.v0.1.0-alpha.2", at: "2026-03-10T05:00:00Z", operator_commit: $o3, components: [
