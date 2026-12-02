@@ -7,15 +7,18 @@ org="${SEALHOUSE_ORG:-sealhouse}"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
-# Each repository lists its own open PRs: the search index can lag a PR's opening or closing by hours.
+# Each repository lists its own open PRs: the search index can lag a PR's opening or closing by hours. The pages are
+# sized to the org, as GraphQL charges for every PR a query could return; a full page fails rather than drop PRs.
 # shellcheck disable=SC2016 # GraphQL variables
 gh api graphql -f org="${org}" -f query='
-  query($org: String!) { organization(login: $org) { repositories(first: 100, isArchived: false) { nodes { name
-    pullRequests(states: OPEN, first: 40) { nodes {
+  query($org: String!) { organization(login: $org) { repositories(first: 30, isArchived: false) { totalCount nodes { name
+    pullRequests(states: OPEN, first: 20) { totalCount nodes {
     number title url isDraft createdAt reviewDecision headRefName author { login }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-      ... on CheckRun { name status conclusion completedAt } ... on StatusContext { name: context state createdAt } } } } } } } } } } } } }' \
-  --jq '[.data.organization.repositories.nodes[] | .name as $repo | .pullRequests.nodes[] | {repo: $repo, number, title, url, draft: .isDraft, created: .createdAt,
+      ... on CheckRun { name status conclusion completedAt } ... on StatusContext { name: context state createdAt } } } } } } } } } } } } }' >"${work}/graphql.json"
+jq -e '.data.organization.repositories | .totalCount <= 30 and all(.nodes[]; .pullRequests.totalCount <= 20)' "${work}/graphql.json" >/dev/null ||
+  { echo "status: more repositories or open PRs than one page holds: raise the page sizes" >&2; exit 1; }
+jq '[.data.organization.repositories.nodes[] | .name as $repo | .pullRequests.nodes[] | {repo: $repo, number, title, url, draft: .isDraft, created: .createdAt,
     review: (.reviewDecision // "NONE"), ref: .headRefName, author: .author.login,
     checks: ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [] | .[]
       | select(.name | test("sync-merge-guard|hand-off") | not)] as $c   # the guard fails on a sync PR by design
@@ -24,7 +27,7 @@ gh api graphql -f org="${org}" -f query='
         elif any($c[]; (.conclusion // .state) | IN("SUCCESS", "SKIPPED", "NEUTRAL") | not) then "FAILURE"
         else "SUCCESS" end),
     finished: ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [] | .[] | .completedAt // .createdAt // empty] | max)}]
-    | sort_by(.repo, .number)' >"${work}/prs.json"
+    | sort_by(.repo, .number)' "${work}/graphql.json" >"${work}/prs.json"
 
 gh api --paginate "/orgs/${org}/repos?per_page=100" --jq '.[] | select(.archived | not) | .name' | sort >"${work}/repos"
 while read -r repo; do
