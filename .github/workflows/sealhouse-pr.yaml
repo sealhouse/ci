@@ -54,3 +54,20 @@ jobs:
             exit 0
           fi
           "${CI_DIR}/test/report-site-check.sh" "${RUNNER_TEMP}/report-site"
+
+  # A watch PR's green lane asks sealhouse-bump-update to merge it; its own job, so the dispatch key never shares a
+  # runner with the PR's code.
+  hand-off:
+    needs: pr
+    if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'watch/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Hand off
+        env:
+          DISPATCH_APP_ID: ${{ secrets.SEALHOUSE_DISPATCH_APP_ID }}
+          DISPATCH_APP_KEY: ${{ secrets.SEALHOUSE_DISPATCH_APP_KEY }}
+        run: |
+          [ -z "${SEALHOUSE_CI:-}" ] || exit 0
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}.git" ci
+          ci/hack/request-lane.sh sealhouse-bump-update.yaml

@@ -3,7 +3,7 @@
 # to the image the watch offers, a minor family gains a pin and a nightly e2e for its newer minor, and GO in tools.lock
 # moves to the Go HI_GO_BUILDER builds with. ci's files watch.lock names for a pin move with it; the operator's take
 # ci's merged pins in a PR of their own. A watch PR that a newer one supersedes, or that has nothing left to take, is
-# closed. It merges nothing: a maintainer does, once the PR's checks pass.
+# closed. bot-merge.sh merges it once its checks pass, if it moves only what watch.lock lets the watch move.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -123,7 +123,6 @@ open_pr() {
   jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
   pr="$(jq -n --arg t "${title}" --arg h "${name}" --arg d "${body}" '{title: $t, head: $h, base: "main", body: $d}' |
     gh_api POST "/repos/${full}/pulls" -)"
-  gh_request_review "${full}" "$(jq -r .number <<<"${pr}")"
   echo "${repo}: PR $(jq -r .number <<<"${pr}"): ${title}"
 }
 
