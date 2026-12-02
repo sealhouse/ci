@@ -33,7 +33,7 @@ else
   jq -e --arg d "${day}" '.schema == 1 and .date == $d and .status == "ok"' "${daily}" >/dev/null ||
     { echo "${daily} is not a good schema 1 report for ${day}" >&2; exit 1; }
   if [ -f "${file}" ] && jq -e '.status == "ok"' "${file}" >/dev/null &&
-    cmp -s <(jq -S 'del(.run, .snapshot.at)' "${file}") <(jq -S 'del(.run, .snapshot.at)' "${daily}"); then
+    [ "$(jq -S 'del(.run, .snapshot.at)' "${file}")" = "$(jq -S 'del(.run, .snapshot.at)' "${daily}")" ]; then
     age=$(( $(date -u -d "$(jq -r .run.collected_at "${daily}")" +%s) - $(date -u -d "$(jq -r .run.collected_at "${file}")" +%s) ))
     if [ "${age}" -lt $(( ${REPORT_HEARTBEAT:-6} * 3600 )) ]; then
       echo "reports: ${day} is unchanged since $(jq -r .run.collected_at "${file}")"

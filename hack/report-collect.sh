@@ -221,7 +221,7 @@ watch="$(trend watch-trend watch-trend.tsv)"
 carry_lock="$(git -C "${work}/ci" show HEAD:carries.lock 2>/dev/null | grep -vE '^\s*(#|$)' || true)"
 pull_state() {
   local slug="$1" n="$2" carried action target got pr
-  read -r carried action target < <(awk -v f="$3" -v p="${n}" '$1 == f && $2 == p { print $3, $4, $5 }' <<<"${carry_lock}"; echo)
+  read -r carried action target <<<"$(awk -v f="$3" -v p="${n}" '$1 == f && $2 == p { print $3, $4, $5 }' <<<"${carry_lock}")"
   if got="$(gh_api GET "/repos/${slug}/pulls/${n}" 2>/dev/null)"; then
     pr="$(jq -c '{state: (if .merged then "merged" elif .state == "closed" then "closed" elif .draft then "draft" else "open" end),
       head: .head.sha, url: .html_url}' <<<"${got}")"
@@ -279,7 +279,7 @@ fi
 : >"${j}/replaces"
 while read -r module fork_module version drop reason; do
   f="$(cut -d/ -f3 <<<"${fork_module}")"
-  read -r _ url _ < <(awk -v f="${f}" '$1 == f' "${forks_lock}"; echo)
+  read -r _ url _ <<<"$(awk -v f="${f}" '$1 == f' "${forks_lock}")"
   if [ -n "${url}" ]; then
     url="${url%/}"
     cond="$(drop_state "${work}/${f}" "$(fork_subdir "${fork_module}")" "${drop}" "$(awk -F'[/:]' '{ print $(NF - 1) "/" $NF }' <<<"${url%.git}")")"
