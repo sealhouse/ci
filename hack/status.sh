@@ -7,13 +7,15 @@ org="${SEALHOUSE_ORG:-sealhouse}"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
+# Each repository lists its own open PRs: the search index can lag a PR's opening or closing by hours.
 # shellcheck disable=SC2016 # GraphQL variables
-gh api graphql -f q="org:${org} is:pr is:open" -f query='
-  query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
-    repository { name } number title url isDraft createdAt reviewDecision headRefName author { login }
+gh api graphql -f org="${org}" -f query='
+  query($org: String!) { organization(login: $org) { repositories(first: 100, isArchived: false) { nodes { name
+    pullRequests(states: OPEN, first: 40) { nodes {
+    number title url isDraft createdAt reviewDecision headRefName author { login }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-      ... on CheckRun { name status conclusion completedAt } ... on StatusContext { name: context state createdAt } } } } } } } } } } }' \
-  --jq '[.data.search.nodes[] | {repo: .repository.name, number, title, url, draft: .isDraft, created: .createdAt,
+      ... on CheckRun { name status conclusion completedAt } ... on StatusContext { name: context state createdAt } } } } } } } } } } } } }' \
+  --jq '[.data.organization.repositories.nodes[] | .name as $repo | .pullRequests.nodes[] | {repo: $repo, number, title, url, draft: .isDraft, created: .createdAt,
     review: (.reviewDecision // "NONE"), ref: .headRefName, author: .author.login,
     checks: ([.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [] | .[]
       | select(.name | test("sync-merge-guard|hand-off") | not)] as $c   # the guard fails on a sync PR by design
