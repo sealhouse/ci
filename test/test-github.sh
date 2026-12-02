@@ -1166,16 +1166,22 @@ state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 7, base: {ref: "main"}, h
 reset_log
 run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed with its PR open: $(cat "${t}/out")"
 grep -q "ci: ${ci_name} is open as PR 8" "${t}/out" && [ -z "$(calls POST 'ci/pulls$')" ] && [ -z "$(calls POST 'ci/git/commits$')" ] &&
-  calls PATCH 'ci/pulls/7$' | grep -q . && calls DELETE 'ci/git/refs/heads/watch/000000000000$' | grep -q . && [ -z "$(calls PATCH '/pulls/9$')" ] ||
+  calls PATCH 'ci/pulls/7$' | grep -q . && calls DELETE 'ci/git/refs/heads/watch/000000000000$' | grep -q . && [ -z "$(calls PATCH '/pulls/9$')" ] &&
+  calls POST 'ci/issues/7/comments$' | jq -e '.body.body | startswith("Superseded by #8")' >/dev/null ||
   fail "an open watch PR not kept, or the superseded one not closed: $(cat "${t}/out")"
 state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}], checks: [],
   checks_by_sha: {e: [{name: "pr", status: "completed", conclusion: "failure"}, {name: "hand-off", status: "completed", conclusion: "cancelled"}]}}')"
 expect_fail run_wp "${wp}/rows"
 grep -q "ci: PR 8 (${ci_name}) needs a maintainer: pr$" "${t}/out" || fail "a red watch PR not reported, or its hand-off counted"
-state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}], checks: [], pr_details: {"8": {mergeable: false}}}')"
+state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 7, base: {ref: "main"}, head: {ref: "watch/000000000000", sha: "d"}},
+  {number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}], checks: [], pr_details: {"8": {mergeable: false}}}')"
 reset_log
 run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed on a PR that no longer merges: $(cat "${t}/out")"
-grep -q "ci: closed PR 8 (${ci_name}), which no longer merges" "${t}/out" && calls POST 'ci/pulls$' | grep -q . || fail "a PR that no longer merges not opened again"
+grep -q "ci: closed PR 8 (${ci_name}), which no longer merges" "${t}/out" && calls POST 'ci/pulls$' | grep -q . &&
+  calls POST 'ci/issues/8/comments$' | jq -se '[.[].body.body] | .[0] | startswith("This no longer merges")' >/dev/null &&
+  calls POST 'ci/issues/8/comments$' | jq -se '[.[].body.body] | .[1] == "Opened again on main as #102."' >/dev/null &&
+  calls POST 'ci/issues/7/comments$' | jq -e '.body.body | startswith("Superseded by #102")' >/dev/null ||
+  fail "a PR that no longer merges not opened again, or its comments: $(calls POST '/comments$')"
 ok "watch-pr keeps its open PR, closes the one it supersedes and one that no longer merges, and fails on a red one"
 
 wp_rows "HI_NGINX|follow|ok|1.30.8|1.30.8||" "Go|go|stale|${scan_go}|${newer}|Go ${newer}|Go ${newer} fixes vulnerabilities" >"${wp}/rows"
@@ -1188,7 +1194,8 @@ state '{"pulls": [{"number": 7, "base": {"ref": "main"}, "head": {"ref": "watch/
 reset_log
 run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed waiting for the builder: $(cat "${t}/out")"
 grep -q "waiting for its tag to build with Go ${newer}" "${t}/out" && grep -q "^ci: nothing to take" "${t}/out" &&
-  grep -q "^secure-sign-pqc-operator: nothing to take" "${t}/out" && [ -z "$(calls POST '/pulls$')" ] && calls PATCH 'ci/pulls/7$' | grep -q . ||
+  grep -q "^secure-sign-pqc-operator: nothing to take" "${t}/out" && [ -z "$(calls POST '/pulls$')" ] && calls PATCH 'ci/pulls/7$' | grep -q . &&
+  calls POST 'ci/issues/7/comments$' | jq -e '.body.body | startswith("Nothing is left to take")' >/dev/null ||
   fail "a Go fix the builder lacks, or nothing to take: $(cat "${t}/out")"
 printf 'TSA_IMAGE=t\n' >"${op_src}/versions/2.0/images.env"
 git -C "${op_src}" -c user.name=test -c user.email=test@test.invalid commit -qam dropped
