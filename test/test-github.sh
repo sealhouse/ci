@@ -382,6 +382,80 @@ grep -q 'PR 4 (.*) failed only for a replace main has since taken: bump-update.s
 state '{"jobs": {}, "compare_commits": {}}'
 ok "bot-merge waits for a running PR before an update, reports one GitHub refuses, tries a red PR again only for a replace rhtas/main has since taken, and leaves the operator alone"
 
+# bot-merge on watch PRs: only what ci main's watch.lock lets the watch move.
+hg="r.example/hi/go" ng="r.example/hi/nginx" og="q.example/opm" mg="g.example/microshift"
+da="sha256:$(printf 'a%.0s' {1..64})" db="sha256:$(printf 'b%.0s' {1..64})" dc="sha256:$(printf 'c%.0s' {1..64})"
+w_images="HI_GO_BUILDER=${hg}:1.27-fips-builder@${da}
+HI_NGINX=${ng}:latest@${da}
+OPM=${og}:v1.2.0@${da}
+MICROSHIFT_5_0=${mg}:5.0.0_a@${da}
+REGISTRY=d.example/registry:3@${da}"
+w_lock="# test
+HI_GO_BUILDER follow secure-sign-pqc-operator:.github/workflows/sealhouse-resilience.yaml moves with GO
+HI_NGINX follow secure-sign-pqc-operator:versions/*/images.env
+OPM release ci:olm/kustomization.yaml
+MICROSHIFT minor
+REGISTRY none local"
+wfile() { # FILE OLD_LINES NEW_LINES, each newline-separated
+  jq -nc --arg f "$1" --arg o "$2" --arg n "$3" '{filename: $f, status: "modified",
+    patch: ("@@ -1,3 +1,3 @@\n # Pins.\n" + ([$o | split("\n")[] | select(. != "") | "-" + .] + [$n | split("\n")[] | select(. != "") | "+" + .] | join("\n")))}'
+}
+watch_merge() { # REPO FILES [EXTRA_STATE]
+  state "$(jq -nc --argjson g "${green}" --argjson f "$2" --argjson c "$(signed 'Update HI_GO_BUILDER 1.27.4')" --arg i "${w_images}" --arg l "${w_lock}" \
+    --argjson p "[$(botpr 21 watch/0123456789ab 'sealhouse-bot[bot]')]" --argjson x "${3:-{\}}" \
+    '{pulls: $p, checks: $g, checks_by_sha: {}, compare_status: {}, behind: {}, merge_refused: [], update_refused: [], pr_commits: {"21": $c}, pr_files: {"21": $f},
+      jobs: {}, compare_commits: {}, files: {"images.lock": $i, "watch.lock": $l}} + $x')"
+  reset_log
+  "${hack}/bot-merge.sh" "$1" main >"${t}/out"
+}
+ci_good="[$(wfile images.lock "HI_GO_BUILDER=${hg}:1.27-fips-builder@${da}
+OPM=${og}:v1.2.0@${da}" "MICROSHIFT_5_1=${mg}:5.1.0_c@${db}
+HI_GO_BUILDER=${hg}:1.27-fips-builder@${db}
+OPM=${og}:v1.10.0@${db}"),
+  $(wfile tools.lock "GO=1.27.4 $(printf '1%.0s' {1..64})" "GO=1.27.5 $(printf '2%.0s' {1..64})"),
+  $(wfile .github/workflows/sealhouse-nightly.yaml "        version: ['4.22', '5.0']" "        version: ['4.22', '5.0', '5.1']"),
+  $(wfile olm/kustomization.yaml "  - --opmImage=${og}@${da}" "  - --opmImage=${og}@${db}")]"
+watch_merge ci "${ci_good}"
+calls PUT 'ci/pulls/21/merge$' | jq -e '.body == {merge_method: "squash", sha: "sha21", commit_title: "Update HI_GO_BUILDER 1.27.4", commit_message: ""}' >/dev/null ||
+  fail "a green ci watch PR that moves only watched pins was not merged: $(cat "${t}/out")"
+calls POST access_tokens | jq -e '.body.repositories == ["ci"]' >/dev/null || fail "bot-merge on ci named ci twice"
+[ -z "$(calls GET 'compare/main\.\.\.')" ] || fail "bot-merge asked whether a ci watch PR is up to date"
+for bad in \
+  "[$(wfile images.lock "HI_GO_BUILDER=${hg}:1.27-fips-builder@${da}" "HI_GO_BUILDER=${hg}:1.28-fips-builder@${db}")]" \
+  "[$(wfile images.lock "HI_GO_BUILDER=${hg}:1.27-fips-builder@${da}" "HI_GO_BUILDER=evil.example/go:1.27-fips-builder@${db}")]" \
+  "[$(wfile images.lock "OPM=${og}:v1.2.0@${da}" "OPM=${og}:latest@${db}")]" \
+  "[$(wfile images.lock "REGISTRY=d.example/registry:3@${da}" "REGISTRY=d.example/registry:3@${db}")]" \
+  "[$(wfile images.lock "HI_NGINX=${ng}:latest@${da}" "HI_NGINX=${ng}:latest@${db}
+EXTRA=x")]" \
+  "[$(wfile images.lock "" "MICROSHIFT_5_1=evil.example/microshift:5.1.0_c@${db}")]" \
+  "[$(wfile .github/workflows/sealhouse-nightly.yaml "        version: ['4.22', '5.0']" "        version: ['4.22', '5.0', '5.1']")]" \
+  "[$(wfile tools.lock "GO=1.27.4 $(printf '1%.0s' {1..64})" "GO=1.27.5 $(printf '2%.0s' {1..64})
+KIND=evil")]" \
+  "[$(wfile hack/watch.sh "x" "y")]" \
+  "[$(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${da}" "NGINX_IMAGE=${ng}@${db}")]"; do
+  watch_merge ci "${bad}"
+  [ -z "$(calls PUT 'pulls/21/merge$')" ] || fail "merged a ci watch PR that moves more than watch.lock lets it: ${bad}"
+  grep -q "PR 21 (watch/0123456789ab) changes more than watch.lock lets the watch move" "${t}/out" || fail "a wider ci watch PR not reported: $(cat "${t}/out")"
+done
+ok "bot-merge squashes a green ci watch PR that moves only watched pins by their policy, a new minor and its matrix version, GO and ci's noted files, and refuses anything more"
+
+op_good="[$(wfile .github/workflows/sealhouse-resilience.yaml "      image: ${hg}:1.27-fips-builder@${dc}" "      image: ${hg}:1.27-fips-builder@${da}"),
+  $(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${da}")]"
+watch_merge secure-sign-pqc-operator "${op_good}"
+calls PUT 'secure-sign-pqc-operator/pulls/21/merge$' | grep -q . || fail "a green operator watch PR taking ci main's pins was not merged: $(cat "${t}/out")"
+for bad in \
+  "[$(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${db}")]" \
+  "[$(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${da}
+TSA_IMAGE=x")]" \
+  "[$(wfile images.lock "HI_NGINX=${ng}:latest@${dc}" "HI_NGINX=${ng}:latest@${da}")]"; do
+  watch_merge secure-sign-pqc-operator "${bad}"
+  [ -z "$(calls PUT 'pulls/21/merge$')" ] || fail "merged an operator watch PR off ci main's pins: ${bad}"
+done
+watch_merge secure-sign-pqc-operator "${op_good}" '{"behind": {"sha21": 2}}'
+calls PUT 'secure-sign-pqc-operator/pulls/21/update-branch$' | jq -e '.body == {expected_head_sha: "sha21"}' >/dev/null && [ -z "$(calls PUT 'pulls/21/merge$')" ] ||
+  fail "an operator watch PR behind main was not brought up to date first: $(cat "${t}/out")"
+ok "bot-merge squashes a green operator watch PR that moves only the noted files to ci main's pins, after bringing it up to date, and refuses anything else"
+
 # repin
 pin="$(printf 'f%.0s' {1..40})"
 old="$(printf 'e%.0s' {1..40})"
@@ -1082,8 +1156,8 @@ op_pr="$(calls POST 'secure-sign-pqc-operator/pulls$' | jq -s '.[0].body')"
 op_files="$(calls POST 'secure-sign-pqc-operator/git/blobs$' | jq -r '.body.content')"
 grep -qx "NGINX_IMAGE=${registry}/wp/hi/nginx@${old_nginx#*@}" <<<"${op_files}" && grep -qx "TSA_IMAGE=t" <<<"${op_files}" &&
   grep -qx "      image: ${old_go}" <<<"${op_files}" || fail "the operator PR does not take ci's merged pins in its own forms: ${op_files}"
-[ "$(calls POST 'requested_reviewers$' | wc -l)" -eq 2 ] && [ -z "$(calls POST /graphql)" ] && [ -z "$(calls PUT /merge)" ] ||
-  fail "watch PRs should ask for review and merge nothing"
+[ -z "$(calls POST 'requested_reviewers$')" ] && [ -z "$(calls POST /graphql)" ] && [ -z "$(calls PUT /merge)" ] ||
+  fail "watch-pr should ask no one for review and leave the merge to bot-merge"
 ok "watch-pr opens one ci PR taking the stale pins, a new minor with its nightly e2e, the builder's Go and ci's other pins, and one operator PR taking ci's merged pins"
 
 ci_name="$(jq -r .head <<<"${ci_pr}")"
