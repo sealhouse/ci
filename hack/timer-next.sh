@@ -28,7 +28,8 @@ fi
 path="/repos/${gh_org}/ci/actions/workflows/sealhouse-timer.yaml"
 runs="$(gh_api GET "${path}/runs?created=%3E%3D$(date -u -d "@$((now - 86400))" +%Y-%m-%dT%H:%M:%SZ)&per_page=100")"
 if [ "${TIMER_CHAINED:-false}" = true ]; then
-  created="$(jq -r --argjson me "${me}" '.workflow_runs[] | select(.id == $me) | .created_at' <<<"${runs}")"
+  # The day's list can miss a run for some minutes, so the link asks for its own.
+  created="$(gh_api GET "/repos/${gh_org}/ci/actions/runs/${me}" | jq -r '.created_at // empty')" || created=""
   [ -n "${created}" ] || { echo "timer: cannot find run ${me}" >&2; exit 1; }
   if [ $((now - $(date -u -d "${created}" +%s))) -lt 600 ]; then
     echo "timer: this link started less than 10 minutes after it was asked for; the timer environment needs its wait" >&2
