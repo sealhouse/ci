@@ -44,6 +44,7 @@ on:
       - hack/trend-record.sh
       - hack/vuln-due.sh
       - hack/vuln-fix.sh
+      - hack/watch-pr.sh
       - hack/watch.sh
   workflow_dispatch:
 

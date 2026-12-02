@@ -1,0 +1,61 @@
+# Watches every images.lock pin by its watch.lock line and opens a bot PR taking the stale ones, after the nightly's
+# vulnerability scans. A stale pin is not a failure: the run fails only when the watch cannot tell, or a PR needs a maintainer.
+name: sealhouse-watch
+run-name: ${{ inputs.timer }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      timer:
+        description: set by sealhouse-timer, which names the run after it
+        default: ''
+
+permissions: {}
+
+concurrency: sealhouse-watch
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Scripts
+        run: |
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}.git" ci
+          git -C ci checkout -q --detach "${GITHUB_SHA}"
+          ci/hack/install-go.sh
+      - name: Toolchain
+        run: ci/hack/tools.sh
+      # Go's own fixes in the last scan's vuln-trend rows, as "<repo>: <vulncheck.sh summary line>".
+      - name: Go findings
+        run: |
+          : >go-findings
+          git -C ci fetch -q origin vuln-trend || exit 0
+          git -C ci show FETCH_HEAD:vuln-trend.tsv >vuln-trend.tsv
+          last="$(tail -n +2 vuln-trend.tsv | cut -f1 | sort | tail -1)"
+          awk -F'\t' -v d="${last}" '$1 == d && ($4 == "stdlib" || $4 == "toolchain") && $6 != "" {
+            printf "%s: fix available: %s in %s@%s, fixed in %s (%s)\n", $2, $3, $4, $5, $6, $2 }' vuln-trend.tsv >go-findings
+          cat go-findings
+      - name: Pins
+        run: WATCH_ROWS=watch-rows.tsv ci/hack/watch.sh go-findings
+      - name: PRs
+        env:
+          BOT_APP_ID: ${{ secrets.SEALHOUSE_BOT_APP_ID }}
+          BOT_APP_KEY: ${{ secrets.SEALHOUSE_BOT_APP_KEY }}
+        run: |
+          set -o pipefail
+          ci/hack/watch-pr.sh watch-rows.tsv | tee -a "${GITHUB_STEP_SUMMARY}"
+      - name: Record
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s watch-rows.tsv ] || exit 0
+          if git -C ci fetch -q origin watch-trend; then
+            { cat watch-rows.tsv; git -C ci show FETCH_HEAD:watch-trend.tsv | tail -n +2; } >watch-trend.tsv
+          else
+            cp watch-rows.tsv watch-trend.tsv
+          fi
+          ci/hack/trend-record.sh watch-trend watch-trend.tsv

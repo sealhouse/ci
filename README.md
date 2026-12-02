@@ -72,12 +72,13 @@ A `replaces.lock` line is `<module> <fork module> <fork release> <drop when> <re
 flowchart LR
   scan["sealhouse-nightly<br/>govulncheck, every repo"] -->|"a module's fix<br/>vuln-fix.sh"| vpr(["vulns PRs<br/>forks and operator"])
   vpr -->|"sealhouse-bump-update: bot-merge.sh<br/>green, bot-signed, go.mod and go.sum only"| fixed["fork rhtas/main<br/>operator main"]
-  scan -->|"Go's fix<br/>watch.sh fails"| gobump{{"maintainer updates Go<br/>tools.lock and HI_GO_BUILDER"}}
+  scan -->|"Go's fix<br/>vuln-trend"| gowatch["sealhouse-watch<br/>watch-pr.sh"]
+  gowatch -->|"once HI_GO_BUILDER has it"| gopr(["watch PR on ci<br/>tools.lock and HI_GO_BUILDER"])
+  gopr -->|"maintainer merges"| cimain["ci main"]
 
   classDef gate fill:#fde2e1,stroke:#c0392b,color:#000
   classDef pr fill:#e8f0fe,stroke:#1a73e8,color:#000
-  class gobump gate
-  class vpr pr
+  class vpr,gopr pr
 ```
 
 A fork's fix is a `<drop>` carry with `Go-Get` trailers, which each sync redoes until upstream has the fix. `sealhouse-bump` opens no bump for an image whose commit reaches a vulnerability with a fix.
@@ -86,7 +87,9 @@ A fix bakes first: ci takes it once its release, or for Go's own fixes the Go re
 
 ### A stale pin
 
-`sealhouse-nightly` runs `hack/watch.sh`, which checks every `images.lock` pin against its line in `watch.lock`: `<pin> <policy> <note>`. `follow` pins track their tag and are stale once it has a newer `version` label or a build `STALE_DAYS` (7) newer; Hummingbird rebuilds its tags about daily. `release` pins are stale once the repository tags a newer `vX.Y.Z`, and a `minor` family once it tags a newer minor, which is pinned as a new line. `none` says why a pin is not watched. A watched pin's note names where else it is pinned. The watch also fails when `HI_GO_BUILDER` builds with another Go than `GO` in `tools.lock`, or when a newer Go fixes a vulnerability the scans reach. It only reports: a maintainer updates the pins. The PR lane's `watch.sh --check` refuses an `images.lock` pin without a `watch.lock` line.
+`sealhouse-watch` runs `hack/watch.sh` at 10:15, after the nightly's scans, which checks every `images.lock` pin against its line in `watch.lock`: `<pin> <policy> <note>`. `follow` pins track their tag and are stale once it has a newer `version` label or a build `STALE_DAYS` (7) newer; Hummingbird rebuilds its tags about daily. `release` pins are stale once the repository tags a newer `vX.Y.Z`, and a `minor` family once it tags a newer minor, which is pinned as a new line. `none` says why a pin is not watched. A `follow` or `release` note starts with the other files that pin the image, as `<repo>:<path>` words, ci's or the operator's, the path a glob. Go is stale when `HI_GO_BUILDER` builds with another Go than `GO` in `tools.lock`, or when a newer Go fixes a vulnerability the last scan's `vuln-trend` rows reach.
+
+`hack/watch-pr.sh` then opens a sealhouse-bot PR on ci, `watch/<hash>`, taking every stale pin: a pin moves to the image the watch offers and ci's files the note names move with it; a `minor` family gains its new minor's pin and a version in the nightly's matrix; `GO` moves to the Go `HI_GO_BUILDER` builds with, its checksum from go.dev. A Go fix waits until the builder's tag has it. The operator's files take ci's merged pins in a PR of their own, the run after ci's merges. A newer watch PR closes the one it supersedes, and one with nothing left to take is closed. A maintainer reviews and merges them: nothing exercises a new base image before the nightly does. A stale pin is no failure; the run fails when the watch cannot tell, or an open watch PR's checks failed. The PR lane's `watch.sh --check` refuses an `images.lock` pin without a `watch.lock` line, and a note's file that does not exist in ci.
 
 ### An upstream PR in a fork
 
@@ -110,6 +113,7 @@ A sync notes a `carries.lock` line whose carry has gone, for its PR to delete. T
 | `sealhouse-catalog` | the operator's merge lane | sealhouse-bot |
 | `sealhouse-replaces` | 07:30; `replaces.lock` push; dispatch | sealhouse-sync tags, sealhouse-bot opens PRs |
 | `sealhouse-nightly` | 08:45; the e2e, soak and rebuilds only when their inputs changed or weekly | the job token; sealhouse-bot opens vulns PRs |
+| `sealhouse-watch` | 10:15 | the job token records the trend; sealhouse-bot opens watch PRs |
 | `sealhouse-report` | every hour: today so far, and yesterday until it is final | the job token reads; sealhouse-bot commits to reports |
 | `pr.yaml`, `merge.yaml`, `sync-merge-guard.yaml` | called from each repo's `sealhouse-*.yaml`, pinned to one ci commit | the caller; lanes hand off through sealhouse-dispatch |
 

@@ -857,7 +857,14 @@ printf 'A none\nB minor\nC follow\n' >"${w}/watches"
 expect_fail run_watch "${w}/images" "${w}/watches" --check
 grep -q "A is not watched without saying why" "${t}/out" && grep -q "names C, which images.lock does not pin" "${t}/out" ||
   fail "a none without a reason or a line without a pin not reported"
-ok "watch --check needs a watch.lock line, with a reason for none, for every images.lock pin and a pin for every line"
+printf 'A=x\nB_1_2=x\n' >"${w}/images"
+printf 'A follow ci:watch.lock secure-sign-pqc-operator:versions/*/images.env the rest\nB minor\n' >"${w}/watches"
+run_watch "${w}/images" "${w}/watches" --check >/dev/null || fail "watch --check refused a note's files"
+printf 'A follow ci:no/such/file cosign:go.mod\nB minor ci:watch.lock\n' >"${w}/watches"
+expect_fail run_watch "${w}/images" "${w}/watches" --check
+grep -q "names ci:no/such/file, which matches no file" "${t}/out" && grep -q "names cosign, where watch-pr.sh opens no PRs" "${t}/out" &&
+  grep -q "B is minor, so it cannot name ci:watch.lock" "${t}/out" || fail "a note's bad files not reported"
+ok "watch --check needs a watch.lock line, with a reason for none, for every images.lock pin and a pin for every line, and a note's files in ci or the operator"
 
 nginx_pin="$(pin_image hi/nginx latest 1.30.8 2026-11-20T00:00:00Z)"
 printf 'HI_NGINX=%s\n' "${nginx_pin}" >"${w}/images"
@@ -868,18 +875,20 @@ run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on a reb
 rebuilt="$(pin_image hi/nginx latest 1.30.8 2026-11-27T00:00:00Z)"
 rm -f "${w}/rows"
 export WATCH_ROWS="${w}/rows"
-expect_fail run_watch "${w}/images" "${w}/watches"
+run_watch "${w}/images" "${w}/watches" >"${t}/out" 2>&1 || fail "watch failed on a stale follow pin"
 unset WATCH_ROWS
-grep -q "the pin is 7 days behind" "${t}/out" && grep -q "pin HI_NGINX=${rebuilt}, and NGINX_IMAGE in the operator" "${t}/out" ||
+grep -q "the pin is 7 days behind" "${t}/out" && grep -q "pin HI_NGINX=${rebuilt} (NGINX_IMAGE in the operator)" "${t}/out" ||
   fail "a stale follow pin not reported"
 [ "$(head -1 "${w}/rows")" = "$(printf 'date\tpin\tpolicy\tstate\tpinned\tpinned_built\tlatest\tlatest_built\ttake\tproblem')" ] &&
   [ "$(tail -n +2 "${w}/rows" | cut -f2-9)" = "$(printf 'HI_NGINX\tfollow\tstale\t1.30.8\t2026-11-20T00:00:00Z\t1.30.8\t2026-11-27T00:00:00Z\t%s' "${rebuilt}")" ] &&
   tail -n +2 "${w}/rows" | cut -f10 | grep -q "the pin is 7 days behind.*; HI_NGINX: pin HI_NGINX=" ||
   fail "a stale follow pin's row: $(cat "${w}/rows")"
 pin_image hi/nginx latest 1.31.0 2026-11-21T00:00:00Z >/dev/null
-expect_fail run_watch "${w}/images" "${w}/watches"
+run_watch "${w}/images" "${w}/watches" >"${t}/out" 2>&1 || fail "watch failed on a newer version"
 grep -q "has 1.31.0, the pin 1.30.8" "${t}/out" || fail "a newer version on a followed tag not reported"
-ok "watch follow fails on a newer version or a build STALE_DAYS newer on the pin's tag, not on each rebuild"
+printf 'HI_NGINX=%s\n' "$(sed 's/@.*//' <<<"${nginx_pin}")@sha256:$(printf '0%.0s' {1..64})" >"${w}/gone"
+expect_fail run_watch "${w}/gone" "${w}/watches"
+ok "watch follow reports a newer version or a build STALE_DAYS newer on the pin's tag, not each rebuild, and fails only when it cannot tell"
 
 opm_pin="$(pin_image opm v1.2.0 - -)"
 pin_image opm latest - - >/dev/null
@@ -891,9 +900,9 @@ run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the n
 unset WATCH_ROWS
 [ "$(tail -n +2 "${w}/rows" | cut -f2-10)" = "$(printf 'OPM\trelease\tok\tv1.2.0\t\tv1.2.0\t\t\t')" ] || fail "a current release pin's row: $(cat "${w}/rows")"
 newest="$(pin_image opm v1.10.0 - -)"
-expect_fail run_watch "${w}/images" "${w}/watches"
+run_watch "${w}/images" "${w}/watches" >"${t}/out" 2>&1 || fail "watch failed on a newer release"
 grep -q "pin OPM=${newest}" "${t}/out" || fail "a newer release not offered"
-ok "watch release fails on a newer vX.Y.Z tag and offers it"
+ok "watch release reports a newer vX.Y.Z tag and offers it"
 
 ms_pin="$(pin_image microshift 4.22.0_a - -)"
 pin_image microshift 4.22.0_a-amd64 - - >/dev/null
@@ -902,10 +911,13 @@ printf 'MICROSHIFT minor\n' >"${w}/watches"
 run_watch "${w}/images" "${w}/watches" >/dev/null || fail "watch failed on the newest minor"
 pin_image microshift 5.0.0_b - - >/dev/null
 pin_image microshift 5.0.0_b-arm64 - - >/dev/null
-expect_fail run_watch "${w}/images" "${w}/watches"
+rm -f "${w}/rows"
+WATCH_ROWS="${w}/rows" run_watch "${w}/images" "${w}/watches" >"${t}/out" 2>&1 || fail "watch failed on a newer minor"
 grep -q "pin one of these as MICROSHIFT_5_0" "${t}/out" && grep -qx "  5.0.0_b" "${t}/out" && ! grep -q "5.0.0_b-arm64" "${t}/out" ||
   fail "a newer minor not offered as a new pin"
-ok "watch minor fails on a newer minor and offers its release tags as a new pin"
+[ "$(tail -n +2 "${w}/rows" | cut -f9)" = "${registry}/microshift:5.0.0_b@$(crane digest --insecure "${registry}/microshift:5.0.0_b")" ] ||
+  fail "a newer minor's row: $(cat "${w}/rows")"
+ok "watch minor reports a newer minor and offers its release tags as a new pin, the newest by digest"
 
 read -r scan_go _ < <(sed -n 's/^GO=//p' "${root}/tools.lock")
 newer="$(awk -F. '{ printf "%s.%s.%d", $1, $2, $3 + 1 }' <<<"${scan_go}")"
@@ -917,17 +929,24 @@ printf 'HI_GO_BUILDER follow GO in tools.lock\n' >"${w}/watches"
 : >"${t}/none"
 run_watch "${w}/images" "${w}/watches" "${t}/none" >/dev/null || fail "watch failed on Go with nothing to fix"
 printf 'HI_GO_BUILDER=%s\n' "$(pin_image hi/go other "${newer}" "${built}" "GOLANG_VERSION=${newer}")" >"${w}/off"
-expect_fail run_watch "${w}/off" "${w}/watches" "${t}/none"
+run_watch "${w}/off" "${w}/watches" "${t}/none" >"${t}/out" 2>&1 || fail "watch failed on a builder off tools.lock's Go"
 grep -q "builds with Go ${newer}, tools.lock scans with Go ${scan_go}" "${t}/out" || fail "a builder off tools.lock's Go not reported"
 printf '%s\n' "app: fix available: GO-2099-0002 in stdlib@v${scan_go}, fixed in v${newer} (example.com/app)" \
   "other: fix available: GO-2099-0002 in stdlib@v${scan_go}, fixed in v${newer} (example.com/other)" >"${t}/go-fix"
-expect_fail run_watch "${w}/images" "${w}/watches" "${t}/go-fix"
+rm -f "${w}/rows"
+WATCH_ROWS="${w}/rows" run_watch "${w}/images" "${w}/watches" "${t}/go-fix" >"${t}/out" 2>&1 || fail "watch failed on a Go fix"
 grep -q "Go ${newer} fixes vulnerabilities" "${t}/out" && grep -q "GO-2099-0002 (Go ${newer}): app other" "${t}/out" ||
   fail "the Go fix not reported"
+[ "$(grep -P '^[^\t]*\tGo\t' "${w}/rows" | cut -f4,9)" = "$(printf 'stale\tGo %s' "${newer}")" ] || fail "the Go fix's row: $(cat "${w}/rows")"
+go_rows="${w}/go-rows"
+cp "${w}/rows" "${go_rows}"
 floating="$(pin_image hi/go 1.27-fips-builder "${newer}" "${built}" "GOLANG_VERSION=${newer}")"
-expect_fail run_watch "${w}/images" "${w}/watches" "${t}/go-fix"
-grep -q "pin HI_GO_BUILDER=${floating}, and GO in tools.lock" "${t}/out" || fail "the builder with the fix not offered"
-ok "watch fails on a fix only a newer Go has, offers the builder that has it, and on a builder off tools.lock's Go"
+run_watch "${w}/images" "${w}/watches" "${t}/go-fix" >"${t}/out" 2>&1 || fail "watch failed on the builder with the fix"
+grep -q "pin HI_GO_BUILDER=${floating} (GO in tools.lock)" "${t}/out" || fail "the builder with the fix not offered"
+echo "app: fix available: GO-2099-0009 in stdlib@v${scan_go}, fixed in v1.99.99 (example.com/app)" >"${t}/go-undated"
+expect_fail run_watch "${w}/images" "${w}/watches" "${t}/go-undated"
+grep -q "cannot date the scans' Go fixes" "${t}/out" || fail "a Go fix vuln-due cannot date passed as no fix"
+ok "watch reports a fix only a newer Go has, offers the builder that has it, and a builder off tools.lock's Go, and fails on a Go fix it cannot date"
 
 # vuln-due: a fix waits vulns.lock's DAYS from its release, unless vulns.lock names it.
 released example.com/young v1.0.1 2
@@ -982,9 +1001,128 @@ reset_log
   fail "bump-pr refused a vulnerability whose fix is still baking"
 calls POST 'operator/pulls$' | grep -q . || fail "no bump while the fix bakes"
 printf 'HI_GO_BUILDER none the Go rule alone\n' >"${w}/go-only"
-run_watch "${w}/images" "${w}/go-only" "${t}/go-fix" >/dev/null 2>&1 || fail "watch failed on a Go fix still baking"
+rm -f "${w}/rows"
+WATCH_ROWS="${w}/rows" run_watch "${w}/images" "${w}/go-only" "${t}/go-fix" >/dev/null 2>&1 || fail "watch failed on a Go fix still baking"
+[ "$(grep -P '^[^\t]*\tGo\t' "${w}/rows" | cut -f4)" = ok ] || fail "the watch took a Go fix still baking: $(cat "${w}/rows")"
 printf 'DAYS=7\n' >"${SEALHOUSE_VULNS}"
 ok "vuln-fix, bump-pr and watch all wait out a fix that is still baking"
+
+# watch-pr: one bot PR on ci takes the stale rows, the files ci's notes name with them; the operator's take ci's merged pins.
+wp="${t}/watch-pr"
+mkdir -p "${wp}/origin"
+zero="sha256:$(printf '0%.0s' {1..64})"
+old_go="$(pin_image wp/hi/go 1.27-fips-builder "${scan_go}" 2026-11-01T00:00:00Z "GOLANG_VERSION=${scan_go}")"
+old_nginx="$(pin_image wp/hi/nginx latest 1.30.8 2026-11-01T00:00:00Z)"
+old_opm="$(pin_image wp/opm v1.2.0 v1.2.0 -)"
+ms_old="$(pin_image wp/microshift 5.0.0_a 5.0.0 -)"
+new_nginx="$(pin_image wp/hi/nginx latest 1.30.9 2026-11-20T00:00:00Z)"
+new_opm="$(pin_image wp/opm v1.10.0 v1.10.0 -)"
+ms_new="$(pin_image wp/microshift 5.1.0_c 5.1.0 -)"
+ci_src="${wp}/ci-src"
+mkdir -p "${ci_src}/.github/workflows" "${ci_src}/olm"
+printf 'HI_GO_BUILDER=%s\nHI_NGINX=%s\nOPM=%s\nMICROSHIFT_5_0=%s\nMICROSHIFT_4_22=%s\nREGISTRY=r\n' \
+  "${old_go}" "${old_nginx}" "${old_opm}" "${ms_old}" "${ms_old}" >"${ci_src}/images.lock"
+printf 'GO=%s oldsum\nKIND=k\n' "${scan_go}" >"${ci_src}/tools.lock"
+cat >"${ci_src}/watch.lock" <<'LOCK'
+# test
+HI_GO_BUILDER follow secure-sign-pqc-operator:.github/workflows/sealhouse-resilience.yaml moves with GO
+HI_NGINX follow secure-sign-pqc-operator:versions/*/images.env
+OPM release ci:olm/kustomization.yaml
+MICROSHIFT minor
+REGISTRY none local
+LOCK
+printf "      matrix:\n        version: ['1.33', '1.34']\n      matrix:\n        version: ['4.22', '5.0']\n" >"${ci_src}/.github/workflows/sealhouse-nightly.yaml"
+printf '          - --opmImage=%s@%s\n' "${registry}/wp/opm" "${old_opm#*@}" >"${ci_src}/olm/kustomization.yaml"
+op_src="${wp}/op-src"
+mkdir -p "${op_src}/.github/workflows" "${op_src}/versions/2.0"
+printf 'TSA_IMAGE=t\nNGINX_IMAGE=%s@%s\n' "${registry}/wp/hi/nginx" "${zero}" >"${op_src}/versions/2.0/images.env"
+printf '      image: %s:1.27-fips-builder@%s\n' "${registry}/wp/hi/go" "${zero}" >"${op_src}/.github/workflows/sealhouse-resilience.yaml"
+for src in "${ci_src}" "${op_src}"; do
+  git -C "${src}" init -q -b main
+  git -C "${src}" add -A
+  git -C "${src}" -c user.name=test -c user.email=test@test.invalid commit -q -m init
+done
+git clone -q --bare "${ci_src}" "${wp}/origin/ci.git"
+git clone -q --bare "${op_src}" "${wp}/origin/secure-sign-pqc-operator.git"
+jq -n --arg v "go${newer}" '[{version: $v, files: [{os: "linux", arch: "arm64", kind: "archive", sha256: "arm"},
+  {os: "linux", arch: "amd64", kind: "source", sha256: "src"}, {os: "linux", arch: "amd64", kind: "archive", sha256: "newsum"}]}]' >"${wp}/dl.json"
+# wp_rows ROW... writes watch.sh rows: pin, policy, state, pinned, latest, take, problem.
+wp_rows() {
+  printf 'date\tpin\tpolicy\tstate\tpinned\tpinned_built\tlatest\tlatest_built\ttake\tproblem\n'
+  local r
+  for r in "$@"; do
+    IFS='|' read -r pin policy state pinned latest take problem <<<"${r}"
+    printf 'T\t%s\t%s\t%s\t%s\t\t%s\t\t%s\t%s\n' "${pin}" "${policy}" "${state}" "${pinned}" "${latest}" "${take}" "${problem}"
+  done
+}
+run_wp() { SEALHOUSE_GIT_BASE="${wp}/origin" GO_DOWNLOADS="file://${wp}/dl.json" "${hack}/watch-pr.sh" "$@"; }
+
+floating="$(pin_image wp/hi/go 1.27-fips-builder "${newer}" 2026-11-20T00:00:00Z "GOLANG_VERSION=${newer}")"
+wp_rows "HI_GO_BUILDER|follow|stale|${scan_go}|${newer}|${floating}|HI_GO_BUILDER: ${registry}/wp/hi/go:1.27-fips-builder has ${newer}" \
+  "HI_NGINX|follow|stale|1.30.8|1.30.9|${new_nginx}|HI_NGINX: the pin is 19 days behind" "OPM|release|stale|v1.2.0|v1.10.0|${new_opm}|OPM: pin OPM=${new_opm}" \
+  "MICROSHIFT|minor|stale|5.0|5.1|${ms_new}|MICROSHIFT: tags 5.1" "REGISTRY|none|unwatched|||" "Go|go|stale|${scan_go}|${newer}|Go ${newer}|Go ${newer} fixes vulnerabilities" >"${wp}/rows"
+state '{"pulls": [], "checks": []}'
+reset_log
+run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed: $(cat "${t}/out")"
+ci_pr="$(calls POST 'ci/pulls$' | jq -s '.[0].body')"
+[ "$(jq -r .title <<<"${ci_pr}")" = "Update HI_GO_BUILDER ${newer}, HI_NGINX 1.30.9, OPM v1.10.0, MICROSHIFT_5_1 and Go ${newer}" ] &&
+  [ "$(jq -r .base <<<"${ci_pr}")" = main ] && [[ "$(jq -r .head <<<"${ci_pr}")" =~ ^watch/[0-9a-f]{12}$ ]] &&
+  jq -r .body <<<"${ci_pr}" | grep -q "the pin is 19 days behind" || fail "the ci watch PR: ${ci_pr}"
+ci_tree="$(calls POST 'ci/git/trees$' | jq -c '[.body.tree[].path] | sort')"
+[ "${ci_tree}" = '[".github/workflows/sealhouse-nightly.yaml","images.lock","olm/kustomization.yaml","tools.lock"]' ] || fail "the ci PR's files: ${ci_tree}"
+ci_files="$(calls POST 'ci/git/blobs$' | jq -r '.body.content')"
+grep -qx "HI_GO_BUILDER=${floating}" <<<"${ci_files}" && grep -qx "HI_NGINX=${new_nginx}" <<<"${ci_files}" && grep -qx "OPM=${new_opm}" <<<"${ci_files}" &&
+  [ "$(grep -A1 -x "MICROSHIFT_5_1=${ms_new}" <<<"${ci_files}" | tail -1)" = "MICROSHIFT_5_0=${ms_old}" ] || fail "the ci PR's images.lock: ${ci_files}"
+grep -qx "        version: \['4.22', '5.0', '5.1'\]" <<<"${ci_files}" && grep -qx "        version: \['1.33', '1.34'\]" <<<"${ci_files}" ||
+  fail "the nightly matrix: ${ci_files}"
+grep -qx "GO=${newer} newsum" <<<"${ci_files}" && grep -qx "KIND=k" <<<"${ci_files}" || fail "the ci PR's tools.lock: ${ci_files}"
+grep -qx "          - --opmImage=${registry}/wp/opm@${new_opm#*@}" <<<"${ci_files}" || fail "the ci PR's OLM opm pin: ${ci_files}"
+op_pr="$(calls POST 'secure-sign-pqc-operator/pulls$' | jq -s '.[0].body')"
+[ "$(jq -r .title <<<"${op_pr}")" = "Take ci's HI_GO_BUILDER and HI_NGINX pins" ] || fail "the operator watch PR: ${op_pr}"
+op_files="$(calls POST 'secure-sign-pqc-operator/git/blobs$' | jq -r '.body.content')"
+grep -qx "NGINX_IMAGE=${registry}/wp/hi/nginx@${old_nginx#*@}" <<<"${op_files}" && grep -qx "TSA_IMAGE=t" <<<"${op_files}" &&
+  grep -qx "      image: ${old_go}" <<<"${op_files}" || fail "the operator PR does not take ci's merged pins in its own forms: ${op_files}"
+[ "$(calls POST 'requested_reviewers$' | wc -l)" -eq 2 ] && [ -z "$(calls POST /graphql)" ] && [ -z "$(calls PUT /merge)" ] ||
+  fail "watch PRs should ask for review and merge nothing"
+ok "watch-pr opens one ci PR taking the stale pins, a new minor with its nightly e2e, the builder's Go and ci's other pins, and one operator PR taking ci's merged pins"
+
+ci_name="$(jq -r .head <<<"${ci_pr}")"
+state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 7, base: {ref: "main"}, head: {ref: "watch/000000000000", sha: "d"}},
+  {number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}, {number: 9, base: {ref: "main"}, head: {ref: "vulns/x", sha: "f"}}], checks: []}')"
+reset_log
+run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed with its PR open: $(cat "${t}/out")"
+grep -q "ci: ${ci_name} is open as PR 8" "${t}/out" && [ -z "$(calls POST 'ci/pulls$')" ] && [ -z "$(calls POST 'ci/git/commits$')" ] &&
+  calls PATCH 'ci/pulls/7$' | grep -q . && calls DELETE 'ci/git/refs/heads/watch/000000000000$' | grep -q . && [ -z "$(calls PATCH '/pulls/9$')" ] ||
+  fail "an open watch PR not kept, or the superseded one not closed: $(cat "${t}/out")"
+state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}], checks: [],
+  checks_by_sha: {e: [{name: "pr", status: "completed", conclusion: "failure"}, {name: "hand-off", status: "completed", conclusion: "cancelled"}]}}')"
+expect_fail run_wp "${wp}/rows"
+grep -q "ci: PR 8 (${ci_name}) needs a maintainer: pr$" "${t}/out" || fail "a red watch PR not reported, or its hand-off counted"
+state "$(jq -n --arg n "${ci_name}" '{pulls: [{number: 8, base: {ref: "main"}, head: {ref: $n, sha: "e"}}], checks: [], pr_details: {"8": {mergeable: false}}}')"
+reset_log
+run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed on a PR that no longer merges: $(cat "${t}/out")"
+grep -q "ci: closed PR 8 (${ci_name}), which no longer merges" "${t}/out" && calls POST 'ci/pulls$' | grep -q . || fail "a PR that no longer merges not opened again"
+ok "watch-pr keeps its open PR, closes the one it supersedes and one that no longer merges, and fails on a red one"
+
+wp_rows "HI_NGINX|follow|ok|1.30.8|1.30.8||" "Go|go|stale|${scan_go}|${newer}|Go ${newer}|Go ${newer} fixes vulnerabilities" >"${wp}/rows"
+git -C "${op_src}" remote add origin "${wp}/origin/secure-sign-pqc-operator.git"
+printf 'TSA_IMAGE=t\nNGINX_IMAGE=%s@%s\n' "${registry}/wp/hi/nginx" "${old_nginx#*@}" >"${op_src}/versions/2.0/images.env"
+printf '      image: %s\n' "${old_go}" >"${op_src}/.github/workflows/sealhouse-resilience.yaml"
+git -C "${op_src}" -c user.name=test -c user.email=test@test.invalid commit -qam synced
+git -C "${op_src}" push -q origin main
+state '{"pulls": [{"number": 7, "base": {"ref": "main"}, "head": {"ref": "watch/000000000000", "sha": "d"}}], "checks": []}'
+reset_log
+run_wp "${wp}/rows" >"${t}/out" 2>&1 || fail "watch-pr failed waiting for the builder: $(cat "${t}/out")"
+grep -q "waiting for its tag to build with Go ${newer}" "${t}/out" && grep -q "^ci: nothing to take" "${t}/out" &&
+  grep -q "^secure-sign-pqc-operator: nothing to take" "${t}/out" && [ -z "$(calls POST '/pulls$')" ] && calls PATCH 'ci/pulls/7$' | grep -q . ||
+  fail "a Go fix the builder lacks, or nothing to take: $(cat "${t}/out")"
+printf 'TSA_IMAGE=t\n' >"${op_src}/versions/2.0/images.env"
+git -C "${op_src}" -c user.name=test -c user.email=test@test.invalid commit -qam dropped
+git -C "${op_src}" push -q origin main
+state '{"pulls": [], "checks": []}'
+expect_fail run_wp "${wp}/rows"
+grep -q "versions/2.0/images.env, which watch.lock names for HI_NGINX, does not pin its image" "${t}/out" || fail "a note's file without the pin not reported"
+ok "watch-pr waits for a builder with the Go fix, closes its PRs when nothing is stale, and fails on a note's file without the pin"
 
 # timer: at 10:10, wf-a ran for 08:45; wf-b ran for 09:00 and by hand at 10:06, neither of which is its 10:00;
 # wf-c's 23:45 was missed yesterday; the operator's 09:45 was cancelled.
