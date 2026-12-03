@@ -291,7 +291,9 @@ function failures() {
 function nightly() {
   const runs = rollup.nightly;
   if (!runs.length) return empty($("nightly"), "No nightly run in the reported days yet.");
-  const names = [...new Set(runs.flatMap((r) => Object.keys(r.jobs)))].filter((n) => !["changes", "record"].includes(n)).sort();
+  // Either the stages the last nightly ran, or every stage any nightly in the report ran.
+  const all = $("stages").value === "all";
+  const names = [...new Set((all ? runs : runs.slice(-1)).flatMap((r) => Object.keys(r.jobs)))].filter((n) => !["changes", "record"].includes(n)).sort();
   const t = el("table", { class: "matrix" });
   const head = el("tr", {}, el("th", { text: "Stage" }));
   for (const r of runs) head.append(el("th", { class: "num" }, link(r.url, r.date.slice(5))));
@@ -504,6 +506,9 @@ async function dayview(date) {
   const images = r.images.filter((i) => i.pushed);
   const merged = r.prs.filter((p) => p.merged).sort((a, b) => a.closed_at.localeCompare(b.closed_at));
   const failed = r.runs.filter((x) => x.conclusion === "failure");
+  // A failed run is fixed when a later run of the same workflow passed that day.
+  const fixer = (x) => r.runs.find((y) => y.conclusion === "success" && y.repo === x.repo && y.workflow === x.workflow && y.branch === x.branch
+    && y.created_at > x.created_at);
   const kinds = [...new Set(merged.map((p) => p.kind))].sort();
   const upstream = syncs.reduce((n, s) => n + (s.merged && s.upstream ? s.upstream.count : 0), 0);
   const prs = el("div", { class: "scroll" });
@@ -534,10 +539,11 @@ async function dayview(date) {
     section("Images built", images, (b) => table(b, ["Built", "Image", "Commit", "Digest"], images.map((i) =>
       [time(i.at), link(i.run, i.image), i.commit.slice(0, 12), i.digest.slice(7, 19)]))),
     fold("Merged pull requests", merged.length, prs, ...lists),
-    section("Failed runs", failed, (b) => table(b, ["Started", "Workflow", "Failed step"], failed.map((x) => {
+    section("Failed runs", failed, (b) => table(b, ["Started", "Workflow", "Failed step", "Fixed"], failed.map((x) => {
       const steps = Object.entries(x.steps || {}).filter(([, c]) => c === "failure").map(([s]) => s);
+      const fix = fixer(x);
       return [time(x.created_at), el("span", {}, link(x.url, x.workflow), el("br"), el("span", { class: "small", text: x.repo })),
-        steps.length ? steps.join(", ") : "whole run"];
+        steps.length ? steps.join(", ") : "whole run", fix ? el("span", {}, "by the ", link(fix.url, `${time(fix.created_at)} run`)) : "not that day"];
     }), [], [1, 2])),
     el("p", { class: "small" }, "Collected by ", r.run.url ? link(r.run.url, `run ${r.run.id}`) : "a local run", ` at ${zoned(r.run.collected_at).date} ${zoned(r.run.collected_at).time} ${zone}.`),
   );
@@ -629,6 +635,7 @@ async function main() {
     rollup = await res.json();
     if (rollup.schema !== 1) throw new Error(`data/rollup.json has schema ${rollup.schema}, this page reads 1`);
     render();
+    $("stages").addEventListener("change", nightly);
     const ok = okDays().map((d) => d.date).reverse();
     $("day").replaceChildren(...ok.map((d) => el("option", { value: d, text: d })));
     $("day").addEventListener("change", (e) => { history.replaceState(null, "", `#day/${e.target.value}`); dayview(e.target.value); });
