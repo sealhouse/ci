@@ -21,6 +21,11 @@ jq -s '
   (sort_by(.date)) as $all |
   (map({key: .date, value: .}) | from_entries) as $by |
   [$all[] | select(.status == "ok")] as $ok |
+  # The job names from the latest run of each workflow. Runs recorded before job names were collected use the nightly list.
+  ([$ok[].nightly[] | {key: (.id | tostring), value: [.jobs[].name]}] | from_entries) as $nightjobs |
+  ([$ok[].runs[] | select(.status == "completed") | . + {jobs: (.jobs // $nightjobs[.id | tostring])} | select(.jobs | length > 0)] |
+    group_by([.repo, .workflow, .branch]) | map(max_by(.created_at) | {key: "\(.repo) \(.workflow) \(.branch)", value: .jobs}) |
+    from_entries) as $jobs |
   {
     schema: 1,
     first: $all[0].date, last: $all[-1].date,
@@ -62,7 +67,10 @@ jq -s '
             from: .open.created_at, to: $r.updated_at, hours: hours(.open.created_at; $r.updated_at), run: .open.url}] | .open = null
           else . end) |
         .done + (if .open then [{repo: .open.repo, workflow: .open.workflow, branch: .open.branch, step: .open.step,
-          from: .open.created_at, to: null, hours: null, run: .open.url}] else [] end)) | add // [] | sort_by(.from, .step // "")),
+          from: .open.created_at, to: null, hours: null, run: .open.url}] else [] end)) | add // [] |
+      # Remove unrecovered failures from jobs that are no longer in the workflow.
+      map(select(. as $i | $i.to != null or $i.step == null or ($jobs["\($i.repo) \($i.workflow) \($i.branch)"] | . == null or
+        any(.[]; . as $j | $i.step | startswith($j + " / "))))) | sort_by(.from, .step // "")),
     # A day counts its last nightly, as a catch-up or rerun replaces the one before it.
     nightly: [$ok[] | .date as $d | select(.nightly | length > 0) | .nightly | max_by(.created_at) | {date: $d, conclusion, url,
       jobs: (.jobs | map({key: .name, value: .conclusion}) | from_entries)}],

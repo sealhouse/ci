@@ -232,10 +232,12 @@ jq -e '[.runs[] | .id] == [101, 102, 900, 910, 911, 912, 920, 921]' "${r}" >/dev
 jq -e '[.runs[] | select(.id == 910 or .id == 911 or .id == 920 or .id == 921) | .steps] ==
   [{"sync / Finish green syncs": "success", "sync / Start syncs": "failure"}, {"sync / Finish green syncs": "success"}, {}, {}]' "${r}" >/dev/null ||
   fail "run steps: $(jq -c '[.runs[] | {id, steps}]' "${r}")"
+jq -e '[.runs[] | select(.id == 910 or .id == 920 or .id == 921) | .jobs] == [["sync"], ["repin"], []]' "${r}" >/dev/null ||
+  fail "run jobs: $(jq -c '[.runs[] | {id, jobs}]' "${r}")"
 jq -e '.nightly == [{id: 900, conclusion: "success", created_at: "2026-03-10T08:40:00Z", url: "https://github.example/runs/900",
   jobs: [{name: "kind (1.33)", conclusion: "success"}, {name: "soak", conclusion: "skipped"}, {name: "vulns", conclusion: "success"}]}]' "${r}" >/dev/null ||
   fail "nightly: $(jq -c .nightly "${r}")"
-ok "runs leave out PR checks and carry the steps they ran; the nightly carries its jobs"
+ok "runs leave out PR checks and record their steps and job names; the nightly records its jobs"
 jq -e '(.soak | map(.csv)) == ["op.v0.1.0-alpha.2"] and (.vulns | map([.repo, .osv, .fixed, .due])) ==
   [["timestamp-authority", "GO-2026-1", "v1.1.0", "2026-03-10"], ["timestamp-authority", "GO-2026-2", "", ""], ["timestamp-authority", "GO-2026-3", "v1.0.1", "2026-03-15"],
    ["secure-sign-pqc-operator", "GO-2026-4", "v1.0.1", null], ["secure-sign-pqc-operator", "", "", ""]]' "${r}" >/dev/null ||
@@ -335,6 +337,23 @@ jq -e '.incidents == [
   {repo: "ci", workflow: "sealhouse-repin", branch: "main", step: null, from: "2026-03-10T15:00:00Z",
    to: "2026-03-10T16:30:00Z", hours: 1.5, run: "https://github.example/runs/920"}]' "${ru}" >/dev/null || fail "incidents: $(jq -c .incidents "${ru}")"
 ok "a failed step recovers only when it passes again, not at a run that skips it; a failure without a failed step recovers at the next green run"
+# Nightly run 1 fails in watch and kind. Run 2 has no watch job and skips kind. The sync runs have no job names, so the
+# rollup uses the nightly list for them.
+gone="${t}/gone"
+mkdir -p "${gone}"
+nrun() { jq -nc --argjson id "$1" --arg w "$2" --arg c "$3" --arg at "$4" --argjson steps "$5" --argjson jobs "$6" '{repo: "ci", workflow: $w, id: $id,
+  event: "workflow_dispatch", branch: "main", sha: "aaaa", status: "completed", conclusion: $c, created_at: $at, updated_at: $at,
+  url: "https://github.example/runs/\($id)", steps: $steps} + if $jobs then {jobs: $jobs} else {} end'; }
+jq --argjson runs "[$(nrun 1 sealhouse-nightly failure 2026-03-10T08:00:00Z '{"watch / Pins": "failure", "kind / E2E": "failure"}' '["kind", "watch"]'),
+    $(nrun 2 sealhouse-nightly success 2026-03-10T20:00:00Z '{}' '["kind"]'),
+    $(nrun 3 sealhouse-sync failure 2026-03-10T09:00:00Z '{"sync / Start": "failure"}' null),
+    $(nrun 4 sealhouse-sync success 2026-03-10T21:00:00Z '{}' null)]" \
+  '.runs = $runs | .nightly = [{id: 4, conclusion: "success", created_at: "2026-03-10T21:00:00Z", url: "u", jobs: [{name: "finish", conclusion: "success"}]}]' \
+  "${out}/${day}.json" >"${gone}/${day}.json"
+"${hack}/report-rollup.sh" "${gone}" "${t}/gone.json"
+jq -e '[.incidents[] | [.workflow, .step, .to]] == [["sealhouse-nightly", "kind / E2E", null]]' "${t}/gone.json" >/dev/null ||
+  fail "failures in removed or skipped jobs: $(jq -c .incidents "${t}/gone.json")"
+ok "an unrecovered failure is removed when its job is no longer in the workflow, but kept when the job was only skipped"
 jq -e '.vulns == [{date: "2026-03-10", fix: 2, baking: 1, nofix: 1, repos: 2}] and (.nightly[0].jobs == {"kind (1.33)": "success", soak: "skipped", vulns: "success"})
   and (.behind | length == 2) and .alpha == "op.v0.1.0-alpha.2" and ([.carries[] | "\(.repo) \(.commits | length)"] == ["sigstore-go 3", "timestamp-authority 1"])
   and ([.replaces[] | "\(.module) \(.condition.released)"] == ["github.com/sigstore/sigstore-go v1.5.0", "github.com/x/lib2 null"])' "${ru}" >/dev/null ||

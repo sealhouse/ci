@@ -98,16 +98,17 @@ cat "${j}"/pulls-* | jq -s . >"${j}/pulls"
 cat "${j}"/runs-* | jq -s 'map(select(.event != "pull_request" and .workflow != "sealhouse-timer" and .workflow != "sealhouse-report")) |
   sort_by(.created_at, .repo, .id)' >"${j}/runs.all"
 
-# The steps each completed run ran, so a failure counts as fixed only when the step that failed passes again.
+# Record each completed run's steps and job names. A failed step counts as fixed only when it passes again.
+# The job names include skipped jobs, so the rollup can tell when a job has been removed from the workflow.
 : >"${j}/steps"
 while read -r r id; do
   gh_api_pages "/repos/${gh_org}/${r}/actions/runs/${id}/jobs?per_page=100" \
-    '[.jobs[] | .name as $job | (.steps // [])[] | select(.conclusion == "success" or .conclusion == "failure") |
-      {key: ($job + " / " + .name), value: .conclusion}]' |
-    jq -sc --argjson id "${id}" '{id: $id, steps: (add // [] | from_entries)}' >>"${j}/steps"
+    '{jobs: [.jobs[].name], steps: [.jobs[] | .name as $job | (.steps // [])[] | select(.conclusion == "success" or .conclusion == "failure") |
+      {key: ($job + " / " + .name), value: .conclusion}]}' |
+    jq -sc --argjson id "${id}" '{id: $id, jobs: ([.[].jobs[]] | unique), steps: ([.[].steps[]] | from_entries)}' >>"${j}/steps"
 done < <(jq -r '.[] | select(.status == "completed") | "\(.repo) \(.id)"' "${j}/runs.all")
-jq --slurpfile steps "${j}/steps" '($steps | map({key: (.id | tostring), value: .steps}) | from_entries) as $s |
-  map(. + (if $s[.id | tostring] then {steps: $s[.id | tostring]} else {} end))' "${j}/runs.all" >"${j}/runs"
+jq --slurpfile steps "${j}/steps" '($steps | map({key: (.id | tostring), value: .}) | from_entries) as $s |
+  map(. + (if $s[.id | tostring] then {jobs: $s[.id | tostring].jobs, steps: $s[.id | tostring].steps} else {} end))' "${j}/runs.all" >"${j}/runs"
 
 # Syncs: sync PRs closed in the day, and the upstream commits each brought in.
 : >"${j}/syncs"
