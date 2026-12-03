@@ -250,3 +250,14 @@ date	repo	osv	module	version	fixed	due
 2026-12-02T22:25:14Z	sigstore-go					
 2026-12-02T22:25:14Z	timestamp-authority					
 2026-12-02T22:25:14Z	secure-sign-pqc-operator					
+2026-12-03T08:45:39Z	cosign					
+2026-12-03T08:45:39Z	dex					
+2026-12-03T08:45:39Z	fulcio					
+2026-12-03T08:45:39Z	go-oidc					
+2026-12-03T08:45:39Z	go-tuf					
+2026-12-03T08:45:39Z	protobuf-specs					
+2026-12-03T08:45:39Z	rekor-tiles					
+2026-12-03T08:45:39Z	sigstore					
+2026-12-03T08:45:39Z	sigstore-go					
+2026-12-03T08:45:39Z	timestamp-authority					
+2026-12-03T08:45:39Z	secure-sign-pqc-operator					
