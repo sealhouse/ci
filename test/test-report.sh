@@ -337,23 +337,24 @@ jq -e '.incidents == [
   {repo: "ci", workflow: "sealhouse-repin", branch: "main", step: null, from: "2026-03-10T15:00:00Z",
    to: "2026-03-10T16:30:00Z", hours: 1.5, run: "https://github.example/runs/920"}]' "${ru}" >/dev/null || fail "incidents: $(jq -c .incidents "${ru}")"
 ok "a failed step recovers only when it passes again, not at a run that skips it; a failure without a failed step recovers at the next green run"
-# Nightly run 1 fails in watch and kind. Run 2 has no watch job and skips kind. The sync runs have no job names, so the
-# rollup uses the nightly list for them.
+# Nightly run 1 fails in watch and kind (1.33). Run 2 has no watch job and skips kind, which a skipped matrix job
+# lists without its versions. The sync runs have no job names, so the rollup uses the nightly list for them.
 gone="${t}/gone"
 mkdir -p "${gone}"
 nrun() { jq -nc --argjson id "$1" --arg w "$2" --arg c "$3" --arg at "$4" --argjson steps "$5" --argjson jobs "$6" '{repo: "ci", workflow: $w, id: $id,
   event: "workflow_dispatch", branch: "main", sha: "aaaa", status: "completed", conclusion: $c, created_at: $at, updated_at: $at,
   url: "https://github.example/runs/\($id)", steps: $steps} + if $jobs then {jobs: $jobs} else {} end'; }
-jq --argjson runs "[$(nrun 1 sealhouse-nightly failure 2026-03-10T08:00:00Z '{"watch / Pins": "failure", "kind / E2E": "failure"}' '["kind", "watch"]'),
+jq --argjson runs "[$(nrun 1 sealhouse-nightly failure 2026-03-10T08:00:00Z '{"watch / Pins": "failure", "kind (1.33) / E2E": "failure"}' '["kind (1.33)", "watch"]'),
     $(nrun 2 sealhouse-nightly success 2026-03-10T20:00:00Z '{}' '["kind"]'),
     $(nrun 3 sealhouse-sync failure 2026-03-10T09:00:00Z '{"sync / Start": "failure"}' null),
     $(nrun 4 sealhouse-sync success 2026-03-10T21:00:00Z '{}' null)]" \
   '.runs = $runs | .nightly = [{id: 4, conclusion: "success", created_at: "2026-03-10T21:00:00Z", url: "u", jobs: [{name: "finish", conclusion: "success"}]}]' \
   "${out}/${day}.json" >"${gone}/${day}.json"
 "${hack}/report-rollup.sh" "${gone}" "${t}/gone.json"
-jq -e '[.incidents[] | [.workflow, .step, .to]] == [["sealhouse-nightly", "kind / E2E", null]]' "${t}/gone.json" >/dev/null ||
+jq -e '[.incidents[] | [.workflow, .step, .to, .removed]] == [["sealhouse-nightly", "kind (1.33) / E2E", null, null],
+  ["sealhouse-nightly", "watch / Pins", "2026-03-10T20:00:00Z", true], ["sealhouse-sync", "sync / Start", "2026-03-10T21:00:00Z", true]]' "${t}/gone.json" >/dev/null ||
   fail "failures in removed or skipped jobs: $(jq -c .incidents "${t}/gone.json")"
-ok "an unrecovered failure is removed when its job is no longer in the workflow, but kept when the job was only skipped"
+ok "an unrecovered failure ends as job removed at the first green run without its job, but stays open when the job was only skipped, even as a matrix job listed without its versions"
 jq -e '.vulns == [{date: "2026-03-10", fix: 2, baking: 1, nofix: 1, repos: 2}] and (.nightly[0].jobs == {"kind (1.33)": "success", soak: "skipped", vulns: "success"})
   and (.behind | length == 2) and .alpha == "op.v0.1.0-alpha.2" and ([.carries[] | "\(.repo) \(.commits | length)"] == ["sigstore-go 3", "timestamp-authority 1"])
   and ([.replaces[] | "\(.module) \(.condition.released)"] == ["github.com/sigstore/sigstore-go v1.5.0", "github.com/x/lib2 null"])' "${ru}" >/dev/null ||

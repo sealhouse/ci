@@ -21,11 +21,10 @@ jq -s '
   (sort_by(.date)) as $all |
   (map({key: .date, value: .}) | from_entries) as $by |
   [$all[] | select(.status == "ok")] as $ok |
-  # The job names from the latest run of each workflow. Runs recorded before job names were collected use the nightly list.
+  # Green runs with their job names, oldest first. Runs recorded before job names were collected use the nightly list.
   ([$ok[].nightly[] | {key: (.id | tostring), value: [.jobs[].name]}] | from_entries) as $nightjobs |
-  ([$ok[].runs[] | select(.status == "completed") | . + {jobs: (.jobs // $nightjobs[.id | tostring])} | select(.jobs | length > 0)] |
-    group_by([.repo, .workflow, .branch]) | map(max_by(.created_at) | {key: "\(.repo) \(.workflow) \(.branch)", value: .jobs}) |
-    from_entries) as $jobs |
+  ([$ok[].runs[] | select(.status == "completed" and .conclusion == "success") | . + {jobs: (.jobs // $nightjobs[.id | tostring])} |
+    select(.jobs | length > 0)] | sort_by(.created_at)) as $green |
   {
     schema: 1,
     first: $all[0].date, last: $all[-1].date,
@@ -68,9 +67,13 @@ jq -s '
           else . end) |
         .done + (if .open then [{repo: .open.repo, workflow: .open.workflow, branch: .open.branch, step: .open.step,
           from: .open.created_at, to: null, hours: null, run: .open.url}] else [] end)) | add // [] |
-      # Remove unrecovered failures from jobs that are no longer in the workflow.
-      map(select(. as $i | $i.to != null or $i.step == null or ($jobs["\($i.repo) \($i.workflow) \($i.branch)"] | . == null or
-        any(.[]; . as $j | $i.step | startswith($j + " / "))))) | sort_by(.from, .step // "")),
+      # An unrecovered failure whose job was removed from the workflow ends at the first green run without that job.
+      # A skipped matrix job is listed once by its bare name, so "kind" also covers "kind (1.33)".
+      map(. as $i | if $i.to != null or $i.step == null then $i else
+        (first($green[] | select(.repo == $i.repo and .workflow == $i.workflow and .branch == $i.branch and .created_at > $i.from and
+          (any(.jobs[]; . as $j | $i.step | startswith($j + " / ") or startswith($j + " (")) | not))) // null) as $g |
+        if $g then $i + {to: $g.updated_at, hours: hours($i.from; $g.updated_at), removed: true} else $i end end) |
+      sort_by(.from, .step // "")),
     # A day counts its last nightly, as a catch-up or rerun replaces the one before it.
     nightly: [$ok[] | .date as $d | select(.nightly | length > 0) | .nightly | max_by(.created_at) | {date: $d, conclusion, url,
       jobs: (.jobs | map({key: .name, value: .conclusion}) | from_entries)}],

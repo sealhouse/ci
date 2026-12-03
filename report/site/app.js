@@ -284,16 +284,22 @@ function failures() {
   const inc = rollup.incidents.slice(-15).reverse();
   table($("incidents"), ["Failed", "Workflow", "Step", "Recovered after"],
     inc.map((i) => [stamp(i.from), el("span", {}, link(i.run, i.workflow), el("br"), el("span", { class: "small", text: i.repo })),
-      i.step || "whole run", i.to ? hoursText(i.hours) : el("span", {}, "not yet", el("br"), el("span", { class: "small", text: `to ${rollup.last.slice(5)} UTC` }))]), [3], [1, 2]);
+      i.step || "whole run", i.removed ? el("span", {}, "job removed", el("br"), el("span", { class: "small", text: `${hoursText(i.hours)} later` }))
+        : i.to ? hoursText(i.hours) : el("span", {}, "not yet", el("br"), el("span", { class: "small", text: `to ${rollup.last.slice(5)} UTC` }))]), [3], [1, 2]);
   $("incidents").append(el("p", { class: "small", text: `Times are ${zone}.` }));
 }
 
 function nightly() {
   const runs = rollup.nightly;
   if (!runs.length) return empty($("nightly"), "No nightly run in the reported days yet.");
+  // A skipped matrix job is listed once by its bare name: "kind" stands for every "kind (…)" row.
+  const base = (n) => n.replace(/ \(.*\)$/, "");
+  const recorded = [...new Set(runs.flatMap((r) => Object.keys(r.jobs)))];
+  const versions = (n) => recorded.filter((m) => m !== n && base(m) === n);
   // Either the stages the last nightly ran, or every stage any nightly in the report ran.
-  const all = $("stages").value === "all";
-  const names = [...new Set((all ? runs : runs.slice(-1)).flatMap((r) => Object.keys(r.jobs)))].filter((n) => !["changes", "record"].includes(n)).sort();
+  const shown = $("stages").value === "all" ? recorded
+    : Object.keys(runs[runs.length - 1].jobs).flatMap((n) => (versions(n).length ? versions(n) : [n]));
+  const names = [...new Set(shown)].filter((n) => !["changes", "record"].includes(n) && !versions(n).length).sort();
   const t = el("table", { class: "matrix" });
   const head = el("tr", {}, el("th", { text: "Stage" }));
   for (const r of runs) head.append(el("th", { class: "num" }, link(r.url, r.date.slice(5))));
@@ -302,7 +308,7 @@ function nightly() {
   for (const n of names) {
     const row = el("tr", {}, el("td", { text: n }));
     for (const r of runs) {
-      const c = r.jobs[n];
+      const c = r.jobs[n] ?? (n !== base(n) ? r.jobs[base(n)] : undefined);
       const [cls, icon, word] = c === "success" ? ["pass", "✓", "passed"] : c === "failure" ? ["fail", "✕", "failed"]
         : c === "skipped" ? ["skip", "–", "skipped, inputs unchanged"] : c ? ["skip", "·", c] : ["skip", "", "not run"];
       row.append(el("td", { class: `cell ${cls}`, title: `${n} ${r.date}: ${word}`, "aria-label": word, text: icon }));
