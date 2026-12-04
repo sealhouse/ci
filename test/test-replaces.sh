@@ -18,18 +18,18 @@ gover="$(go env GOVERSION | sed -E 's/^go([0-9]+\.[0-9]+).*/\1/')"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # publish SERVED VERSION MODULE [REQUIRE...] puts a module version in the
-# proxy at path SERVED.
+# proxy at path SERVED. A REQUIRE starting with ~ is required but not imported.
 publish() {
   local served="$1" ver="$2" mod="$3" dir="${t}/proxy/$1/@v" src="${t}/src/$1@$2" pkg="${3##*/}" r
   shift 3
   mkdir -p "${dir}" "${src}"
   {
     printf 'module %s\n\ngo %s\n' "${mod}" "${gover}"
-    for r in "$@"; do printf '\nrequire %s\n' "${r}"; done
+    for r in "$@"; do printf '\nrequire %s\n' "${r#\~}"; done
   } >"${src}/go.mod"
   {
     printf 'package %s\n\n' "${pkg}"
-    for r in "$@"; do printf 'import _ "%s"\n' "${r% *}"; done
+    for r in "$@"; do [[ "${r}" == \~* ]] || printf 'import _ "%s"\n' "${r% *}"; done
     printf '\nconst Version = "%s"\n' "${ver}"
   } >"${src}/${pkg}.go"
   cp "${src}/go.mod" "${dir}/${ver}.mod"
@@ -184,3 +184,39 @@ grep -q 'uses example.com/lib but does not replace it' "${t}/check.err" || fail 
 echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 upstream>=v1.0.1 GO-2026-0001' >"${inv}"
 check && fail "check passed lib without a replace for a line not promoted"
 echo "ok: promote=vX.Y.Z keeps a consumer's replace below the release, and drops it once the consumer requires the release"
+
+# 7. lone has lib only in its module graph: wide requires lib but imports none of it.
+publish example.com/wide v1.0.0 example.com/wide "~example.com/lib v1.0.0"
+lone="${t}/lone"
+mkdir -p "${lone}"
+git -C "${lone}" init -q -b main
+printf 'module example.com/lone\n\ngo %s\n' "${gover}" >"${lone}/go.mod"
+printf 'package lone\n\nimport _ "example.com/wide"\n' >"${lone}/lone.go"
+go -C "${lone}" get example.com/wide@v1.0.0 2>/dev/null
+go -C "${lone}" mod tidy 2>/dev/null
+go -C "${lone}" list -m all | grep -qx 'example.com/lib v1.0.0' || fail "lone's module graph does not hold lib v1.0.0"
+git -C "${lone}" add -A
+git -C "${lone}" commit -q -m lone
+lone_apply() { "${ci_root}/hack/apply-replaces.sh" "${lone}" "${inv}" 2>/dev/null; }
+lone_check() { "${ci_root}/hack/check-replaces.sh" "${lone}" "${inv}" 2>"${t}/check.err" >/dev/null; }
+lone_replace() { go mod edit -json "${lone}/go.mod" | jq -r '.Replace // [] | .[] | select(.Old.Path == "example.com/lib") | .New.Path + "@" + .New.Version'; }
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 upstream>=v1.0.1 GO-2026-0001' >"${inv}"
+lone_apply
+[ "$(lone_replace)" = github.com/sealhouse/lib@v1.0.1-rhtas.2 ] || fail "lone: a line not promoted left lib unreplaced in the graph"
+git -C "${lone}" commit -q -am "replace lib"
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 promote=v1.1.0 GO-2026-0001' >"${inv}"
+lone_apply
+[ -z "$(lone_replace)" ] || fail "apply kept the replace of a lib lone never uses"
+lone_check || fail "check refused lone without the replace of a lib it never uses: $(cat "${t}/check.err")"
+git -C "${lone}" add -A
+git -C "${lone}" commit -q -m "drop lib"
+lone_apply
+[ -z "$(git -C "${lone}" status --porcelain)" ] || fail "apply put back the replace of a lib lone never uses: $(git -C "${lone}" diff)"
+# lone starts to use lib, still at v1.0.0: the promotion holds again.
+printf 'package lone\n\nimport (\n\t_ "example.com/lib"\n\t_ "example.com/wide"\n)\n' >"${lone}/lone.go"
+go -C "${lone}" mod tidy 2>/dev/null
+lone_check && fail "check passed lone using lib v1.0.0 without a replace for promote=v1.1.0"
+grep -q 'uses example.com/lib but does not replace it' "${t}/check.err" || fail "unexpected check error: $(cat "${t}/check.err")"
+lone_apply
+[ "$(lone_replace)" = github.com/sealhouse/lib@v1.0.1-rhtas.2 ] || fail "apply did not replace a lib lone now uses below v1.1.0"
+echo "ok: promote=vX.Y.Z needs no replace where the module is only in the graph, and wants one again once a package uses it"
