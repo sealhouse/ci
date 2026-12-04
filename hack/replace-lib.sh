@@ -68,7 +68,6 @@ changed() {
   return 1
 }
 
-# removable prints the inventory lines upstream has released the fix for.
 # fork_subdir FORK_MODULE prints the fork's subdirectory that holds FORK_MODULE, "." for the root.
 fork_subdir() {
   local f rest
@@ -105,9 +104,11 @@ drop_state() {
   esac
 }
 
+# removable prints the inventory lines upstream has released the fix for, but for those already promoted.
 removable() {
   local module fork_module version drop reason fork slug st released
   while read -r module fork_module version drop reason; do
+    [[ "${drop}" != promote=* ]] || continue
     fork="${sealhouse}/$(cut -d/ -f3 <<<"${fork_module}")"
     [ -d "${fork}" ] || { echo "${module}: no fork clone at ${fork}" >&2; continue; }
     slug="$(git -C "${fork}" remote get-url upstream | sed -E 's#/$##; s#\.git$##' | awk -F'[/:]' '{ print $(NF - 1) "/" $NF }')"
@@ -115,8 +116,8 @@ removable() {
     released="$(jq -r '.released // empty' <<<"${st}")"
     [ -n "${released}" ] || continue
     case "${drop}" in
-      upstream-pr=*) echo "${module}: upstream released #${drop#upstream-pr=} in ${released} (${reason}); its replace can go" ;;
-      *) echo "${module}: upstream has released ${drop#upstream>=} or newer (${reason}); its replace can go" ;;
+      upstream-pr=*) echo "${module}: upstream released #${drop#upstream-pr=} in ${released} (${reason}); set its drop to promote=${released} to move its consumers to it" ;;
+      *) echo "${module}: upstream released ${released}, which meets ${drop} (${reason}); set its drop to promote=${released} to move its consumers to it" ;;
     esac
   done < <(replaces_inventory)
 }

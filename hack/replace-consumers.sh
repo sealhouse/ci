@@ -22,7 +22,7 @@ consumer() {
   local repo="$1" base="$2" headline="$3" body="$4" full="${gh_org}/$1" tree="${work}/$1" pulls specs=() f message new pr number ref
   GH_TOKEN="$(gh_app_token "${BOT_APP_ID:?}" "${BOT_APP_KEY:?}" '{"contents":"write","pull_requests":"write"}' "${repo}")"
   export GH_TOKEN
-  pulls="$(gh_api GET "/repos/${full}/pulls?state=open&per_page=100" | jq --arg b "${base}" '[.[] | select(.base.ref == $b and (.head.ref | startswith("replaces/")))]')"
+  pulls="$(gh_api GET "/repos/${full}/pulls?state=open&per_page=100" | jq --arg b "${base}" '[.[] | select(.base.ref == $b and (.head.ref | startswith("replaces/")) and (.head.ref | startswith("replaces/promote-") | not))]')"
   while read -r number ref; do
     [ -n "${number}" ] || continue
     jq -n '{state: "closed"}' | gh_api PATCH "/repos/${full}/pulls/${number}" - >/dev/null

@@ -28,6 +28,7 @@ on:
       - hack/repin.sh
       - hack/replace-consumers.sh
       - hack/replace-lib.sh
+      - hack/replace-promote.sh
       - hack/report-collect.sh
       - hack/report-fresh.sh
       - hack/report-publish.sh

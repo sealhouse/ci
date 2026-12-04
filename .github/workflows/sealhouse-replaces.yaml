@@ -1,4 +1,4 @@
-# Releases fork libraries into replaces.lock and takes the consumers to the new lines.
+# Releases fork libraries into replaces.lock, takes the consumers to the new lines, and to the upstream release of a promoted one.
 name: sealhouse-replaces
 run-name: ${{ inputs.timer }}
 
@@ -60,6 +60,9 @@ jobs:
       - name: Consumers
         if: github.event_name != 'workflow_dispatch' || inputs.timer
         run: ci/hack/replace-consumers.sh
+      - name: Promotions
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.timer) }}
+        run: ci/hack/replace-promote.sh
       - name: Removable
         if: ${{ inputs.timer }}
         env:
