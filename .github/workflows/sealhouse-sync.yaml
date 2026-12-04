@@ -36,11 +36,7 @@ jobs:
       - name: Finish green syncs
         run: |
           set -o pipefail
-          failed=0
-          while read -r fork _; do
-            ci/hack/sync-finish.sh "${fork}" | tee -a "${RUNNER_TEMP}/finished" || failed=1
-          done < <(grep -v '^#' ci/forks.lock)
-          exit "${failed}"
+          ci/hack/sync-each.sh finish | tee "${RUNNER_TEMP}/finished"
       # Pins wait for an open sync PR, so a fast-forward frees them.
       - name: Hand off
         if: ${{ !cancelled() }}
@@ -53,10 +49,4 @@ jobs:
       # A sync PR that needs a maintainer holds back only its own fork.
       - name: Start syncs
         if: ${{ !cancelled() && !inputs.finish && steps.scripts.outcome == 'success' }}
-        run: |
-          failed=0
-          while read -r fork upstream branch; do
-            echo "== ${fork}"
-            ci/hack/sync-fork.sh "${fork}" "${upstream}" "${branch}" || failed=1
-          done < <(grep -v '^#' ci/forks.lock)
-          exit "${failed}"
+        run: ci/hack/sync-each.sh start
