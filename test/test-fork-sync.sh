@@ -136,6 +136,26 @@ grep -q '^regenerated .*Replace modules' <<<"${out}" || fail "Go-Replaces carry 
 [ "$(replace_of rhtas/sync)" = github.com/sealhouse/dep@v1.2.1-rhtas.1 ] || fail "rhtas/sync replaces example.com/dep with '$(replace_of rhtas/sync)'"
 [ "$(version rhtas/sync example.com/other)" = v1.1.0 ] || fail "rhtas/sync lost upstream's example.com/other v1.1.0"
 "${sync}" --merge "${fork}" >/dev/null
+# A maintainer promotes dep to upstream v1.3.0 and the fork takes it; the sync replays the replaces carry first.
+publish example.com/dep v1.3.0
+echo 'example.com/dep github.com/sealhouse/dep v1.2.1-rhtas.1 promote=v1.3.0 GO-2026-0002' >"${SEALHOUSE_REPLACES}"
+git -C "${fork}" switch -q rhtas/main
+go mod edit -dropreplace=example.com/dep "${fork}/go.mod"
+go -C "${fork}" get example.com/dep@v1.3.0 2>/dev/null
+git -C "${fork}" commit -q -am "UPSTREAM: <drop>: Take example.com/dep v1.3.0
+
+Go-Get: . example.com/dep@v1.3.0"
+git -C "${fork}" switch -q main
+echo promote >>"${up}/UP2"
+git -C "${up}" add UP2
+git -C "${up}" commit -q -m "upstream: before the promotion"
+"${sync}" "${fork}" >"${t}/out" || fail "the sync failed over a promotion: $(cat "${t}/out")"
+[ -z "$(replace_of rhtas/sync)" ] || fail "rhtas/sync replaces the promoted example.com/dep with $(replace_of rhtas/sync)"
+[ "$(version rhtas/sync example.com/dep)" = v1.3.0 ] || fail "rhtas/sync has example.com/dep $(version rhtas/sync example.com/dep), want v1.3.0"
+git -C "${fork}" worktree add -q --detach "${t}/promoted" rhtas/sync
+"${ci_root}/hack/check-replaces.sh" "${t}/promoted" >/dev/null 2>&1 || fail "check-replaces refused the promoted rhtas/sync"
+git -C "${fork}" worktree remove --force "${t}/promoted"
+"${sync}" --merge "${fork}" >/dev/null
 : >"${SEALHOUSE_REPLACES}"
 echo more >>"${up}/UP2"
 git -C "${up}" add UP2
@@ -145,7 +165,7 @@ grep -q '^dropped .*Replace modules' <<<"${out}" || fail "Go-Replaces carry not 
 [ -z "$(replace_of rhtas/sync)" ] || fail "rhtas/sync still replaces example.com/dep with $(replace_of rhtas/sync)"
 "${sync}" --merge "${fork}" >/dev/null
 unset SEALHOUSE_REPLACES
-echo "ok: a Go-Replaces carry follows the inventory, and drops with its last line"
+echo "ok: a Go-Replaces carry follows the inventory, gives way to a promotion's Go-Get carry, and drops with its last line"
 
 # 5. A <drop> carry with no Go-Get or Go-Replaces trailer is refused.
 git -C "${fork}" switch -q rhtas/main

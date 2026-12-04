@@ -29,9 +29,14 @@ while read -r gomod; do
   local_dirs="$(in_repo_dirs "${dir}")"
   before="$(cat "${dir}/go.mod")"
   # 1. Drop the fork replaces and every other replace of an inventory module,
-  # but for those that already are the inventory's line.
+  # but for those that already are the inventory's line and not yet promoted past.
   while IFS=$'\x1f' read -r old old_version new new_version; do
     grep -Fqx "${old}" <<<"${local_dirs}" && continue
+    if promoted "$(awk -v m="${old}" '$1 == m { print $4 }' "${inventory}")" \
+      "$(go mod edit -json "${dir}/go.mod" | jq -r --arg m "${old}" '.Require // [] | .[] | select(.Path == $m) | .Version')"; then
+      go mod edit -dropreplace="${old}${old_version:+@${old_version}}" "${dir}/go.mod"
+      continue
+    fi
     want="$(awk -v m="${old}" '$1 == m { print $2 "@" $3 }' "${inventory}")"
     [ -z "${old_version}" ] && [ -n "${want}" ] && [ "${new}@${new_version}" = "${want}" ] && continue
     if [[ "${new}" == github.com/sealhouse/* ]] || [ -n "${want}" ]; then
@@ -46,12 +51,14 @@ while read -r gomod; do
     # A new replace needs go.sum entries for the fork's go.mod first.
     mod=readonly
     [ "$(cat "${dir}/go.mod")" = "${before}" ] || mod=mod
-    in_build="$(GOFLAGS="-mod=${mod}" go -C "${dir}" list -m -f '{{if not .Main}}{{.Path}}{{end}}' all)"
+    build="$(GOFLAGS="-mod=${mod}" go -C "${dir}" list -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all)"
     replaced="$(go mod edit -json "${dir}/go.mod" | jq -r '.Replace // [] | .[].Old.Path')"
     added=0
-    while read -r module fork version _; do
-      grep -Fqx "${module}" <<<"${in_build}" || continue
+    while read -r module fork version drop _; do
+      selected="$(awk -v m="${module}" '$1 == m { print $2; found = 1 } END { exit !found }' <<<"${build}")" || continue
       grep -Fqx "${module}" <<<"${replaced}" && continue
+      # A consumer that has taken the promoted upstream release needs no replace.
+      promoted "${drop}" "${selected}" && continue
       go mod edit -replace="${module}=${fork}@${version}" "${dir}/go.mod"
       added=1
     done <"${inventory}"

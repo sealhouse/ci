@@ -40,12 +40,13 @@ while read -r gomod; do
   # 2. Every inventory module the build list holds.
   [ -s "${inventory}" ] || continue
   replaced="$(go mod edit -json "${dir}/go.mod" | jq -r '.Replace // [] | .[].Old.Path')"
-  in_build="$(cd "${dir}" && go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all)"
-  while read -r module _; do
-    if grep -qx "${module}" <<<"${in_build}" && ! grep -qx "${module}" <<<"${replaced}"; then
-      echo "${rel}/go.mod: uses ${module} but does not replace it; replaces.lock has $(awk -v m="${module}" '$1 == m { print $2 " " $3 }' "${inventory}")" >&2
-      failed=1
-    fi
+  build="$(cd "${dir}" && go list -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all)"
+  while read -r module _ _ drop _; do
+    selected="$(awk -v m="${module}" '$1 == m { print $2; found = 1 } END { exit !found }' <<<"${build}")" || continue
+    grep -qx "${module}" <<<"${replaced}" && continue
+    promoted "${drop}" "${selected}" && continue
+    echo "${rel}/go.mod: uses ${module} but does not replace it; replaces.lock has $(awk -v m="${module}" '$1 == m { print $2 " " $3 }' "${inventory}")" >&2
+    failed=1
   done <"${inventory}"
   # 3. No fork release older than what the build needs.
   if ! downgrades="$("${root}/hack/replace-downgrades.sh" "${dir}" "${inventory}")"; then

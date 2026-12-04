@@ -50,12 +50,19 @@ replaces_inventory() {
   while read -r module fork version drop reason; do
     [ -n "${module}" ] || continue
     if [ -z "${reason}" ] || [[ "${version}" != v*-rhtas.* ]] || [[ "${fork}" != github.com/sealhouse/* ]] ||
-      [[ ! "${drop}" =~ ^(upstream\>=v[0-9]|upstream-pr=[0-9]+$) ]]; then
+      [[ ! "${drop}" =~ ^(upstream\>=v[0-9]|upstream-pr=[0-9]+$|promote=v[0-9]+\.[0-9]+\.[0-9]+$) ]]; then
       echo "replaces.lock: bad line: ${module} ${fork} ${version} ${drop} ${reason}" >&2
       return 1
     fi
   done <<<"${entries}"
   [ -z "${entries}" ] || echo "${entries}"
+}
+
+# promoted DROP VERSION says whether a replaces.lock line with drop condition DROP lets a build that selects
+# VERSION do without its replace: the line is promote=vX.Y.Z and VERSION is at least vX.Y.Z.
+promoted() {
+  [[ "$1" == promote=* ]] && [ -n "$2" ] || return 1
+  [ "$(go -C "${ci_root}/tools/semver" run . "$2" "${1#promote=}")" -ge 0 ]
 }
 
 # upstream_pr OWNER/REPO PR prints {state: open|draft|merged|closed, merge_sha, url} for an upstream PR.

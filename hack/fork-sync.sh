@@ -214,7 +214,7 @@ g worktree add -q --detach "${work}" "${merge}"
 
 # regenerate COMMIT redoes a <drop> carry's Go-Get bumps, Go-Replaces and Ci-Pin.
 regenerate() {
-  local c="$1" dir modver module want have build cmp
+  local c="$1" dir modver module want have build cmp old_version rep_version
   while read -r dir modver; do
     module="${modver%@*}"
     want="${modver#*@}"
@@ -233,6 +233,14 @@ regenerate() {
     if [ "${cmp}" -ge 0 ]; then
       echo "  ${dir}: upstream has ${module} ${have} (carry wants ${want})"
       continue
+    fi
+    # A replace by a fork release older than the bump would undo it; the bump takes the module past the fork.
+    old_version="" rep_version=""
+    read -r old_version rep_version < <(go mod edit -json "${work}/${dir}/go.mod" |
+      jq -r --arg m "${module}" 'first(.Replace // [] | .[] | select(.Old.Path == $m and (.New.Version // "") != "")) | "\(.Old.Version // "-") \(.New.Version)"') || true
+    if [ -n "${rep_version:-}" ] && [ "$(go -C "${root}/tools/semver" run . "${rep_version}" "${want}")" -lt 0 ]; then
+      [ "${old_version}" = - ] && old_version=""
+      go mod edit -dropreplace="${module}${old_version:+@${old_version}}" "${work}/${dir}/go.mod"
     fi
     go -C "${work}/${dir}" get "${module}@${want}" >/dev/null 2>&1 &&
       go -C "${work}/${dir}" mod tidy >/dev/null 2>&1 ||

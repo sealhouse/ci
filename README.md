@@ -64,7 +64,13 @@ flowchart LR
   class invpr,reppr pr
 ```
 
-A `replaces.lock` line is `<module> <fork module> <fork release> <drop when> <reason>`, the reason running to the end of the line. Its drop condition is `upstream>=vX.Y.Z`, or `upstream-pr=N` for a fix upstream has as PR `N`, met once a plain upstream release tag holds the PR's merge. The timer's `sealhouse-replaces` run lists the lines whose condition upstream has met, for a maintainer to delete. The report shows each line, how far upstream is with its condition, and which forks' `go.mod` files have its replace.
+A `replaces.lock` line is `<module> <fork module> <fork release> <drop when> <reason>`, the reason running to the end of the line. Its drop condition is `upstream>=vX.Y.Z`, or `upstream-pr=N` for a fix upstream has as PR `N`, met once a plain upstream release tag holds the PR's merge. The timer's `sealhouse-replaces` run lists the lines whose condition upstream has met, with the release that met it. The report shows each line, how far upstream is with its condition, and which forks' `go.mod` files have its replace.
+
+Deleting a line takes its consumers back to the version their own `go.mod` requires, which may lack the fix. To move them to the upstream release instead, a maintainer sets the line's drop condition to `promote=vX.Y.Z`, which ci's PR lane accepts only for an upstream release tag the fork holds. The lanes read ci main's `replaces.lock` with their pinned scripts, so the PR lane also refuses a `promote=` line until every fork and the operator pins a ci that reads it. From the merge on, `sealhouse-replaces` runs `replace-promote.sh`:
+
+1. Every fork and the operator that replaces the module, or builds with a version below the release, gets a PR, `replaces/promote-<module>-<release>`, that drops the replace and runs `go get` to the release. A fork's is the `<drop>` carry `UPSTREAM: <drop>: Take <module> <release>`, its `Go-Get` trailers redone by each sync until upstream requires the release itself. Bot-merge merges them as it does replaces PRs; a red one is reported, and holds the line; one its base has moved away from is opened again.
+2. While the line is promoted, a consumer that requires the release or newer needs no replace: the Replaces step passes it, `apply-replaces.sh` drops its replace rather than add one, and a sync drops a replace that a carry's `Go-Get` bump takes past the fork release.
+3. Once no consumer still replaces the module or builds below the release, the run opens a ci PR deleting the line, which merges on a maintainer's approval.
 
 ### A vulnerability with a fix
 

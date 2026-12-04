@@ -731,10 +731,10 @@ state "{\"upstream_pulls\": {\"example-sh/foo#7\": {\"merged\": true, \"merge_co
 git -C "${foo}" tag v1.3.0-rc.1; git -C "${foo}" push -q "${t}/origin/foo.git" v1.3.0-rc.1
 [ -z "$(removable)" ] || fail "a pre-release made the PR removable: $(removable)"
 git -C "${foo}" tag v1.3.0; git -C "${foo}" push -q "${t}/origin/foo.git" v1.3.0
-[ "$(removable)" = "github.com/example-sh/foo: upstream released #7 in v1.3.0 (foo's fix, not yet released); its replace can go" ] ||
+[ "$(removable)" = "github.com/example-sh/foo: upstream released #7 in v1.3.0 (foo's fix, not yet released); set its drop to promote=v1.3.0 to move its consumers to it" ] ||
   fail "the released PR: $(removable) $(cat "${t}/err")"
 printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 upstream>=v1.3.0 CVE-2026-1" >"${SEALHOUSE_REPLACES}"
-[ "$(removable)" = "github.com/example-sh/foo: upstream has released v1.3.0 or newer (CVE-2026-1); its replace can go" ] ||
+[ "$(removable)" = "github.com/example-sh/foo: upstream released v1.3.0, which meets upstream>=v1.3.0 (CVE-2026-1); set its drop to promote=v1.3.0 to move its consumers to it" ] ||
   fail "upstream>=: $(removable) $(cat "${t}/err")"
 state '{"upstream_pulls": {}}'
 ok "release-library --removable waits for upstream to release the PR, or the version"
@@ -758,6 +758,99 @@ reset_log
 "${hack}/replace-consumers.sh" >/dev/null 2>&1
 [ -z "$(calls POST /git/commits)" ] || fail "opened the same replaces PR twice"
 ok "replace-consumers opens one labelled PR per consumer and closes stale ones"
+
+# Promotion: the consumer replaces lib with foo's release until a maintainer sets promote=v1.3.0.
+publish example.com/lib v1.3.0 example.com/lib
+# Its tools/bundle reaches lib through the root, as the operator's does.
+git clone -q "${t}/origin/consumer.git" "${t}/consumer-work"
+cw="${t}/consumer-work"
+mkdir -p "${cw}/tools/bundle"
+printf 'module example.com/consumer/tools/bundle\n\ngo %s\n\nrequire example.com/consumer v0.0.0\n\nreplace example.com/consumer => ../..\n' "${gover}" >"${cw}/tools/bundle/go.mod"
+printf 'package main\n\nimport _ "example.com/consumer"\n\nfunc main() {}\n' >"${cw}/tools/bundle/main.go"
+for m in . tools/bundle; do
+  go mod edit -replace=example.com/lib=github.com/sealhouse/foo@v1.2.1-rhtas.1 "${cw}/${m}/go.mod"
+  go -C "${cw}/${m}" mod tidy 2>/dev/null
+done
+git -C "${cw}" add -A
+git -C "${cw}" commit -q -m "UPSTREAM: <drop>: Replace modules as ci's replaces.lock asks"
+git -C "${cw}" push -q origin rhtas/main
+# Each consumer's PR lane pins ci: the operator's still an older ci that refuses promote= lines.
+new_pin="$(git -C "${root}" rev-parse HEAD)"
+old_pin="$(git -C "${root}" log --reverse --format=%H -G'promote=' -- hack/lib.sh | head -1)^"
+old_pin="$(git -C "${root}" rev-parse "${old_pin}")"
+# pin_lane DIR REPO BRANCH PIN commits REPO's PR lane pinning ci PIN in its working copy DIR, and pushes it.
+pin_lane() {
+  mkdir -p "$1/.github/workflows"
+  printf 'jobs:\n  pr:\n    uses: sealhouse/ci/.github/workflows/pr.yaml@%s\n' "$4" >"$1/.github/workflows/sealhouse-pr.yaml"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m "Pin ci"
+  git -C "$1" push -q "${t}/origin/$2.git" "$3"
+}
+pin_lane "${foo}" foo rhtas/main "${new_pin}"
+pin_lane "${cw}" consumer rhtas/main "${new_pin}"
+pin_lane "${op}" secure-sign-pqc-operator main "${old_pin}"
+promote_line='example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 promote=v1.3.0 CVE-2026-1'
+printf '%s\n' "${promote_line}" >"${SEALHOUSE_REPLACES}"
+expect_fail "${hack}/replace-promote.sh" --check "${SEALHOUSE_REPLACES}"
+grep -q "secure-sign-pqc-operator: its main pins ci ${old_pin:0:12}, which refuses promote= lines" "${t}/out" ||
+  fail "a consumer pinning a ci without promote= was not refused: $(cat "${t}/out")"
+pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}"
+"${hack}/replace-promote.sh" --check "${SEALHOUSE_REPLACES}" >"${t}/out" 2>&1 || fail "--check refused foo's upstream tag v1.3.0: $(cat "${t}/out")"
+printf '%s\n' "${promote_line/v1.3.0/v9.9.9}" >"${t}/bad.lock"
+expect_fail "${hack}/replace-promote.sh" --check "${t}/bad.lock"
+grep -q 'promote=v9.9.9, but foo has no upstream tag v9.9.9' "${t}/out" || fail "unexpected --check error: $(cat "${t}/out")"
+promote_ref=replaces/promote-example.com-lib-v1.3.0
+state "{\"pulls\": [], \"files\": {\"replaces.lock\": \"# inventory\\n${promote_line}\\n\"}}"
+reset_log
+"${hack}/replace-promote.sh" >"${t}/out" 2>&1 || { cat "${t}/out"; fail "replace-promote"; }
+[ "$(calls POST /git/commits | wc -l)" -eq 1 ] || fail "only the consumer uses lib: $(cat "${t}/out")"
+calls POST /git/commits | jq -e '.body.message == "UPSTREAM: <drop>: Take example.com/lib v1.3.0\n\nGo-Get: tools/bundle example.com/lib@v1.3.0\nGo-Get: . example.com/lib@v1.3.0"' >/dev/null ||
+  fail "the promotion carry's message: $(calls POST /git/commits)"
+calls POST 'consumer/git/refs$' | jq -e --arg r "refs/heads/${promote_ref}" '.body.ref == $r' >/dev/null || fail "the promotion branch"
+calls POST /git/trees | jq -e '[.body.tree[].path] | index("go.mod") != null and index("tools/bundle/go.mod") != null' >/dev/null || fail "both go.mod files"
+[ "$(calls POST /git/blobs | jq -r .body.content | grep -cxE 'require example.com/lib v1.3.0( // indirect)?')" -eq 2 ] ||
+  fail "both go.mod files must require lib v1.3.0: $(calls POST /git/blobs | jq -r .body.content)"
+calls POST /git/blobs | jq -r .body.content | grep -q '^replace example.com/lib' && fail "a go.mod kept lib's replace"
+calls POST /graphql | jq -e '.body.query | test("Go-Get: . example.com/lib@v1.3.0")' >/dev/null || fail "the squash must keep the Go-Get trailer"
+[ -z "$(calls POST 'ci/pulls$')" ] || fail "the line went before its consumers took upstream"
+grep -q 'example.com/lib: waiting for its consumers to take upstream v1.3.0' "${t}/out" || fail "no wait reported: $(cat "${t}/out")"
+open_promote="{\"number\": 9, \"node_id\": \"x\", \"base\": {\"ref\": \"rhtas/main\"}, \"head\": {\"ref\": \"${promote_ref}\", \"sha\": \"p9\"}}"
+state "{\"pulls\": [${open_promote}], \"checks\": []}"
+reset_log
+"${hack}/replace-consumers.sh" >/dev/null 2>&1 || true
+[ -z "$(calls PATCH 'pulls/9$')" ] || fail "replace-consumers closed the promotion PR"
+reset_log
+"${hack}/replace-promote.sh" >"${t}/out" 2>&1 || fail "an open promotion PR failed the run: $(cat "${t}/out")"
+[ -z "$(calls POST /git/commits)" ] || fail "opened the promotion PR twice"
+state '{"checks_by_sha": {"p9": [{"name": "pr / pr", "status": "completed", "conclusion": "failure"}]}}'
+expect_fail "${hack}/replace-promote.sh"
+grep -q "consumer: PR 9 (${promote_ref}) needs a maintainer: pr / pr" "${t}/out" || fail "a red promotion PR was not reported: $(cat "${t}/out")"
+state '{"checks_by_sha": {}, "pr_details": {"9": {"mergeable": false}}}'
+reset_log
+"${hack}/replace-promote.sh" >"${t}/out" 2>&1 || fail "a promotion PR that no longer merges failed the run: $(cat "${t}/out")"
+calls PATCH 'consumer/pulls/9$' | jq -e '.body.state == "closed"' >/dev/null || fail "the promotion PR that no longer merges was left open"
+calls DELETE "consumer/git/refs/heads/${promote_ref}$" | grep -q . || fail "its branch was left"
+[ "$(calls POST /git/commits | wc -l)" -eq 1 ] || fail "the promotion PR was not opened again on the new base: $(cat "${t}/out")"
+state '{"pr_details": {}}'
+# The promotion merges; the line goes.
+for m in tools/bundle .; do
+  go mod edit -dropreplace=example.com/lib "${cw}/${m}/go.mod"
+  go -C "${cw}/${m}" get example.com/lib@v1.3.0 2>/dev/null
+  go -C "${cw}/${m}" mod tidy 2>/dev/null
+done
+git -C "${cw}" commit -q -am "UPSTREAM: <drop>: Take example.com/lib v1.3.0"
+git -C "${cw}" push -q origin rhtas/main
+state "{\"pulls\": [], \"checks_by_sha\": {}, \"files\": {\"replaces.lock\": \"# inventory\\n${promote_line}\\n\"}}"
+reset_log
+"${hack}/replace-promote.sh" >"${t}/out" 2>&1 || { cat "${t}/out"; fail "replace-promote after the promotion"; }
+[ "$(calls POST /git/commits | wc -l)" -eq 1 ] || fail "expected only the line's deletion: $(cat "${t}/out")"
+calls POST 'ci/git/blobs$' | jq -r .body.content | grep -q 'example.com/lib' && fail "the line is still in replaces.lock"
+calls POST 'ci/git/blobs$' | jq -r .body.content | grep -qx '# inventory' || fail "replaces.lock lost a line"
+calls POST 'ci/pulls$' | jq -e '.body.title == "replaces.lock: drop example.com/lib, its consumers take upstream v1.3.0" and .body.base == "main"' >/dev/null ||
+  fail "the deletion PR: $(calls POST 'ci/pulls$')"
+calls POST /graphql | grep -q SQUASH || fail "the deletion PR's auto-merge"
+"${root}/hack/check-replaces.sh" "${cw}" "${SEALHOUSE_REPLACES}" >/dev/null 2>&1 || fail "check-replaces refused the promoted consumer"
+ok "replace-promote checks the tag and every consumer's ci pin, opens one Go-Get carry per consumer with its nested modules first, leaves it to merge, reports it red, opens it again once it no longer merges, then deletes the line"
 
 # Vulnerability fixes: example.com/vulnlib v1.0.0's Bad is GO-2099-0001, fixed in v1.0.1.
 for v in v1.0.0 v1.0.1; do

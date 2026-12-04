@@ -73,11 +73,13 @@ echo "example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 upstream>=v1.0.1 G
 [ "$(inventory)" = "$(cat "${inv}")" ] || fail "a reason of several words was refused"
 echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 upstream-pr=507 lib#507' >"${inv}"
 [ "$(inventory)" = "$(cat "${inv}")" ] || fail "upstream-pr=N was refused"
-for bad in 'upstream>=v1.0.1' 'upstream-pr=507' 'upstream-pr=x lib#507' 'upstream<=v1.0.1 GO-2026-0001'; do
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 promote=v1.1.0 lib#507' >"${inv}"
+[ "$(inventory)" = "$(cat "${inv}")" ] || fail "promote=vX.Y.Z was refused"
+for bad in 'upstream>=v1.0.1' 'upstream-pr=507' 'upstream-pr=x lib#507' 'upstream<=v1.0.1 GO-2026-0001' 'promote=v1.1 lib#507' 'promote=1.1.0 lib#507'; do
   echo "example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 ${bad}" >"${inv}"
   if inventory 2>/dev/null; then fail "accepted ${bad}"; fi
 done
-echo "ok: a replaces.lock reason is the rest of the line, the drop is upstream>=vX.Y.Z or upstream-pr=N, and other lines are refused"
+echo "ok: a replaces.lock reason is the rest of the line, the drop is upstream>=vX.Y.Z, upstream-pr=N or promote=vX.Y.Z, and other lines are refused"
 
 # 1. lib's fork release: replaced in both modules, check passes, a second
 # apply changes nothing.
@@ -115,7 +117,7 @@ check && fail "check passed with lib replaced below the version the build select
 grep -q "^\./go.mod: example.com/lib v1.1.0 is newer than" "${t}/check.err" || fail "unexpected check error: $(cat "${t}/check.err")"
 publish github.com/sealhouse/lib v1.1.1-rhtas.1 example.com/lib
 echo 'example.com/lib github.com/sealhouse/lib v1.1.1-rhtas.1 upstream>=v1.1.1 GO-2026-0001' >"${inv}"
-apply || fail "apply failed with a fork release newer than the build needs"
+"${ci_root}/hack/apply-replaces.sh" "${app}" "${inv}" || fail "apply failed with a fork release newer than the build needs"
 check || fail "check failed after apply: $(cat "${t}/check.err")"
 git -C "${app}" checkout -q -- .
 echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 upstream>=v1.0.1 GO-2026-0001' >"${inv}"
@@ -157,3 +159,28 @@ go mod edit -json "${app}/go.mod" | jq -e '[.Replace // [] | .[] | select(.New.P
   fail "fork replaces left with an empty inventory"
 go -C "${app}" build ./... || fail "app does not build with the replaces removed"
 echo "ok: an inventory line removed takes its replace with it"
+
+# 6. A maintainer promotes lib to upstream v1.1.0.
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 upstream>=v1.0.1 GO-2026-0001' >"${inv}"
+apply
+committed "lib rhtas.2 again"
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 promote=v1.1.0 GO-2026-0001' >"${inv}"
+check || fail "check refused a consumer still on the replace: $(cat "${t}/check.err")"
+apply
+[ -z "$(git -C "${app}" status --porcelain)" ] || fail "apply moved a consumer below v1.1.0: $(git -C "${app}" status --porcelain | tr '\n' ' ')"
+# The sync's Go-Get bump on top of the replaces carry: the replace now holds the module below its require.
+for m in sub .; do
+  go mod edit -require=example.com/lib@v1.1.0 "${app}/${m}/go.mod"
+  go -C "${app}/${m}" mod tidy 2>/dev/null
+done
+check && fail "check passed a replace that downgrades lib"
+apply
+[ -z "$(replace_of example.com/lib)$(replace_of example.com/lib sub)" ] || fail "apply kept the replace of a lib past promote=v1.1.0"
+check || fail "check refused a consumer that took upstream v1.1.0: $(cat "${t}/check.err")"
+go -C "${app}" build ./... || fail "app does not build on upstream lib v1.1.0"
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 promote=v1.2.0 GO-2026-0001' >"${inv}"
+check && fail "check passed lib v1.1.0 without a replace for promote=v1.2.0"
+grep -q 'uses example.com/lib but does not replace it' "${t}/check.err" || fail "unexpected check error: $(cat "${t}/check.err")"
+echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.2 upstream>=v1.0.1 GO-2026-0001' >"${inv}"
+check && fail "check passed lib without a replace for a line not promoted"
+echo "ok: promote=vX.Y.Z keeps a consumer's replace below the release, and drops it once the consumer requires the release"

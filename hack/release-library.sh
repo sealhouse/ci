@@ -70,13 +70,16 @@ publish() {
 
 case "${1:-}" in
   --removable)
-    while read -r _ fork_module _; do
+    while read -r _ fork_module _ drop _; do
+      [[ "${drop}" != promote=* ]] || continue
       clone_fork "$(cut -d/ -f3 <<<"${fork_module}")"
     done < <(replaces_inventory)
     removable
     ;;
   --auto)
     while read -r module fork_module version drop reason; do
+      # A promoted line's consumers are leaving the fork.
+      [[ "${drop}" != promote=* ]] || continue
       fork="$(cut -d/ -f3 <<<"${fork_module}")"
       clone_fork "${fork}"
       subdir="$(fork_subdir "${fork_module}")"

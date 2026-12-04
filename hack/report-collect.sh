@@ -281,7 +281,9 @@ fi
 while read -r module fork_module version drop reason; do
   f="$(cut -d/ -f3 <<<"${fork_module}")"
   read -r _ url _ <<<"$(awk -v f="${f}" '$1 == f' "${forks_lock}")"
-  if [ -n "${url}" ]; then
+  if [[ "${drop}" == promote=* ]]; then
+    cond="$(jq -nc --arg w "${drop#promote=}" '{kind: "promote", want: $w, released: null}')"
+  elif [ -n "${url}" ]; then
     url="${url%/}"
     cond="$(drop_state "${work}/${f}" "$(fork_subdir "${fork_module}")" "${drop}" "$(awk -F'[/:]' '{ print $(NF - 1) "/" $NF }' <<<"${url%.git}")")"
   else
