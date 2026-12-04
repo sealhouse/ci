@@ -33,6 +33,8 @@ jobs:
         run: bash -c 'source "${CI_DIR}/hack/lib.sh" && carries_inventory "${CI_DIR}/carries.lock" >/dev/null && replaces_inventory "${CI_DIR}/replaces.lock" >/dev/null' && "${CI_DIR}/hack/watch.sh" --check
       - name: Fork sync
         run: '"${CI_DIR}/test/test-fork-sync.sh"'
+      - name: Sync each fork
+        run: '"${CI_DIR}/test/test-sync-each.sh"'
       - name: Replaces
         run: '"${CI_DIR}/test/test-replaces.sh"'
       - name: GitHub scripts

@@ -37,6 +37,7 @@ on:
       - hack/soak-record.sh
       - hack/soak.sh
       - hack/status.sh
+      - hack/sync-each.sh
       - hack/sync-finish.sh
       - hack/sync-fork.sh
       - hack/timer.sh

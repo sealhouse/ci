@@ -99,7 +99,7 @@ A fork carries an upstream PR that has not been released as an `UPSTREAM: <N>: <
 - `<fork> <N> <head> remove` drops the carry from the next sync, for a PR upstream merged differently or one no longer wanted;
 - a fork PR with a later `UPSTREAM: <N>:` commit, the delta to the PR's new head, folds into the carry; `replaced-by <M>` on `<N>`'s line folds `<N>`'s carry into `<M>`'s.
 
-A sync notes a `carries.lock` line whose carry has gone, for its PR to delete. The report shows each carried PR's state upstream, and links the changes since the carried head.
+A fork that stops does not hold back the others. The sync run then fails, and ends by naming each fork that stopped with the errors it printed, also shown as annotations and in the run's summary. A sync notes a `carries.lock` line whose carry has gone, for its PR to delete. The report shows each carried PR's state upstream, and links the changes since the carried head.
 
 ## Workflows
 
