@@ -27,6 +27,8 @@ flowchart LR
   class syncpr,bumppr pr
 ```
 
+The PR lane runs a caller's e2e tests on a runner of their own, beside the unit tests and linters; the `pr / pr` check the rulesets require passes once both have. The operator's merge lane pushes the operator, bundle and candidate catalog once, runs the upgrade test on each Kubernetes minor `images.lock` pins a kind node for, each on its own runner, and moves `pqc-catalog:alpha` only when every minor passed. The operator's caller holds one concurrency group over the whole run, and the promotion refuses an alpha that moved since the publish.
+
 Bumps go one at a time, each rebuilt on the operator's main when main moves, so a bump of one image never conflicts with another's. A red bump waits for a maintainer and holds no other, unless it failed only at the PR lane's Replaces step and main has since merged a replaces PR: then it is tried once on main; a newer image closes the older bump of the same image.
 
 ### A ci change

@@ -37,7 +37,7 @@ on:
 permissions: {}
 
 jobs:
-  pr:
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -114,8 +114,57 @@ jobs:
         if: inputs.image
         run: '"${CI_DIR}/hack/build-image.sh" . "pr-$(git rev-parse --short HEAD)"'
 
+      - name: Tree unchanged
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short >&2
+            git diff >&2
+            exit 1
+          fi
+
+      # setup-envtest installs read-only.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # On its own runner, alongside the checks.
+  e2e:
+    if: inputs.e2e != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}
+      KUBECONFIG: ''
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: '"${CI_DIR}/hack/checkout.sh" "${HEAD_SHA}"'
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh"
+
       - name: E2E
-        if: inputs.e2e != ''
         run: |
           set -euo pipefail
           "${CI_DIR}/hack/cluster-up.sh"
@@ -130,10 +179,28 @@ jobs:
             exit 1
           fi
 
-      # setup-envtest installs read-only.
       - name: Workspace removable
         if: always()
         run: chmod -R u+w .
+
+  # The check the rulesets require: the checks passed, and the e2e tests too where the caller has them.
+  pr:
+    needs: [checks, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checks and e2e
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          E2E: ${{ needs.e2e.result }}
+          WANT_E2E: ${{ inputs.e2e != '' }}
+        run: |
+          set -euo pipefail
+          want=success
+          [ "${WANT_E2E}" = true ] || want=skipped
+          echo "checks: ${CHECKS}; e2e: ${E2E}"
+          [ "${CHECKS}" = success ] && [ "${E2E}" = "${want}" ]
 
   # Its own job, so the dispatch key never shares a runner with the PR's code.
   hand-off:
