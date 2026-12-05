@@ -788,7 +788,7 @@ git -C "${cw}" commit -q -m "UPSTREAM: <drop>: Replace modules as ci's replaces.
 git -C "${cw}" push -q origin rhtas/main
 # Each consumer's PR lane pins ci: the operator's still an older ci that refuses promote= lines.
 new_pin="$(git -C "${root}" rev-parse HEAD)"
-old_pin="$(git -C "${root}" log --reverse --format=%H -G'promote=' -- hack/lib.sh | head -1)^"
+old_pin="$(git -C "${root}" log --reverse --format=%H -G'promote=' -- hack/lib.sh | sed -n 1p)^"
 old_pin="$(git -C "${root}" rev-parse "${old_pin}")"
 # pin_lane DIR REPO BRANCH PIN commits REPO's PR lane pinning ci PIN in its working copy DIR, and pushes it.
 pin_lane() {
