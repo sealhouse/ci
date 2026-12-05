@@ -70,10 +70,10 @@ fi
 work="$(mktemp -d)"
 trap 'chmod -R u+w "${work}" 2>/dev/null; rm -rf "${work}"' EXIT
 export GOMODCACHE="${GOMODCACHE:-${work}/modcache}"
-go -C "${root}/tools/semver" build -o "${work}/semver" .
 
 # take REPO BASE MODULE RELEASE NAME opens PR NAME on REPO's BASE taking MODULE to RELEASE without its replace.
 # It returns 0 once REPO neither replaces MODULE nor builds with one older than RELEASE, 3 while NAME is open, 1 on error.
+# A go.mod none of whose packages uses MODULE only drops the replace.
 take() {
   local repo="$1" base="$2" module="$3" release="$4" name="$5" full="${gh_org}/$1" tree pulls open sha bad
   local gomod dir have old_version gets="" specs=() f headline body message new pr
@@ -111,7 +111,8 @@ take() {
     fi
     have="$(go -C "${tree}/${dir}" list -m -mod=mod -f '{{.Path}} {{.Version}}' all 2>/dev/null | awk -v m="${module}" '$1 == m { print $2 }')" ||
       { echo "${repo}: go list -m all in ${dir} failed" >&2; return 1; }
-    if [ -n "${have}" ] && [ "$("${work}/semver" "${have}" "${release}")" -lt 0 ]; then
+    # A go.mod that uses no package of MODULE keeps the older one in its graph, which tidy would leave.
+    if [ -n "${have}" ] && ! GOFLAGS=-mod=mod promote_met "${tree}/${dir}" "${module}" "promote=${release}" "${have}"; then
       if ! { go -C "${tree}/${dir}" get "${module}@${release}" >/dev/null 2>&1 && go -C "${tree}/${dir}" mod tidy >/dev/null 2>&1; }; then
         echo "${repo}: go get ${module}@${release} in ${dir} failed" >&2
         return 1
@@ -119,6 +120,9 @@ take() {
       gets+="${dir} ${module}@${release}"$'\n'
     elif [ -n "$(git -C "${tree}" status --porcelain -- "${gomod}")" ]; then
       go -C "${tree}/${dir}" mod tidy >/dev/null 2>&1 || { echo "${repo}: go mod tidy in ${dir} failed" >&2; return 1; }
+    else
+      # The go list above adds go.sum lines tidy leaves out where no package uses MODULE.
+      git -C "${tree}" checkout -q -- "${dir}/go.sum" 2>/dev/null || rm -f "${tree}/${dir}/go.sum"
     fi
   done < <(git -C "${tree}" ls-files '*go.mod' 'go.mod' | grep -v '/testdata/' | LC_ALL=C sort -r)
   while read -r f; do

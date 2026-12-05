@@ -29,10 +29,10 @@ while read -r gomod; do
   local_dirs="$(in_repo_dirs "${dir}")"
   before="$(cat "${dir}/go.mod")"
   # 1. Drop the fork replaces and every other replace of an inventory module,
-  # but for those that already are the inventory's line and not yet promoted past.
+  # but for those that already are the inventory's line and neither promoted past nor unused.
   while IFS=$'\x1f' read -r old old_version new new_version; do
     grep -Fqx "${old}" <<<"${local_dirs}" && continue
-    if promoted "$(awk -v m="${old}" '$1 == m { print $4 }' "${inventory}")" \
+    if GOFLAGS=-mod=mod promote_met "${dir}" "${old}" "$(awk -v m="${old}" '$1 == m { print $4 }' "${inventory}")" \
       "$(go mod edit -json "${dir}/go.mod" | jq -r --arg m "${old}" '.Require // [] | .[] | select(.Path == $m) | .Version')"; then
       go mod edit -dropreplace="${old}${old_version:+@${old_version}}" "${dir}/go.mod"
       continue
@@ -57,8 +57,8 @@ while read -r gomod; do
     while read -r module fork version drop _; do
       selected="$(awk -v m="${module}" '$1 == m { print $2; found = 1 } END { exit !found }' <<<"${build}")" || continue
       grep -Fqx "${module}" <<<"${replaced}" && continue
-      # A consumer that has taken the promoted upstream release needs no replace.
-      promoted "${drop}" "${selected}" && continue
+      # A consumer that has taken the promoted upstream release, or never uses the module, needs no replace.
+      GOFLAGS="-mod=${mod}" promote_met "${dir}" "${module}" "${drop}" "${selected}" && continue
       go mod edit -replace="${module}=${fork}@${version}" "${dir}/go.mod"
       added=1
     done <"${inventory}"

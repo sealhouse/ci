@@ -44,7 +44,7 @@ while read -r gomod; do
   while read -r module _ _ drop _; do
     selected="$(awk -v m="${module}" '$1 == m { print $2; found = 1 } END { exit !found }' <<<"${build}")" || continue
     grep -qx "${module}" <<<"${replaced}" && continue
-    promoted "${drop}" "${selected}" && continue
+    promote_met "${dir}" "${module}" "${drop}" "${selected}" && continue
     echo "${rel}/go.mod: uses ${module} but does not replace it; replaces.lock has $(awk -v m="${module}" '$1 == m { print $2 " " $3 }' "${inventory}")" >&2
     failed=1
   done <"${inventory}"

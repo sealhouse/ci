@@ -767,7 +767,19 @@ cw="${t}/consumer-work"
 mkdir -p "${cw}/tools/bundle"
 printf 'module example.com/consumer/tools/bundle\n\ngo %s\n\nrequire example.com/consumer v0.0.0\n\nreplace example.com/consumer => ../..\n' "${gover}" >"${cw}/tools/bundle/go.mod"
 printf 'package main\n\nimport _ "example.com/consumer"\n\nfunc main() {}\n' >"${cw}/tools/bundle/main.go"
-for m in . tools/bundle; do
+# Its tools/lint has lib only in its module graph, through wide, which requires lib but imports none of it.
+wide="${t}/src/example.com/wide@v1.0.0"
+mkdir -p "${wide}" "${t}/proxy/example.com/wide/@v"
+printf 'module example.com/wide\n\ngo %s\n\nrequire example.com/lib v1.0.0\n' "${gover}" >"${wide}/go.mod"
+printf 'package wide\n' >"${wide}/wide.go"
+cp "${wide}/go.mod" "${t}/proxy/example.com/wide/@v/v1.0.0.mod"
+printf '{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}\n' >"${t}/proxy/example.com/wide/@v/v1.0.0.info"
+(cd "${t}/src" && zip -qr "${t}/proxy/example.com/wide/@v/v1.0.0.zip" example.com/wide@v1.0.0)
+echo v1.0.0 >"${t}/proxy/example.com/wide/@v/list"
+mkdir -p "${cw}/tools/lint"
+printf 'module example.com/consumer/tools/lint\n\ngo %s\n\nrequire example.com/wide v1.0.0\n' "${gover}" >"${cw}/tools/lint/go.mod"
+printf 'package main\n\nimport _ "example.com/wide"\n\nfunc main() {}\n' >"${cw}/tools/lint/main.go"
+for m in . tools/bundle tools/lint; do
   go mod edit -replace=example.com/lib=github.com/sealhouse/foo@v1.2.1-rhtas.1 "${cw}/${m}/go.mod"
   go -C "${cw}/${m}" mod tidy 2>/dev/null
 done
@@ -807,7 +819,8 @@ reset_log
 calls POST /git/commits | jq -e '.body.message == "UPSTREAM: <drop>: Take example.com/lib v1.3.0\n\nGo-Get: tools/bundle example.com/lib@v1.3.0\nGo-Get: . example.com/lib@v1.3.0"' >/dev/null ||
   fail "the promotion carry's message: $(calls POST /git/commits)"
 calls POST 'consumer/git/refs$' | jq -e --arg r "refs/heads/${promote_ref}" '.body.ref == $r' >/dev/null || fail "the promotion branch"
-calls POST /git/trees | jq -e '[.body.tree[].path] | index("go.mod") != null and index("tools/bundle/go.mod") != null' >/dev/null || fail "both go.mod files"
+calls POST /git/trees | jq -e '[.body.tree[].path] | index("go.mod") != null and index("tools/bundle/go.mod") != null and index("tools/lint/go.mod") != null' >/dev/null ||
+  fail "every go.mod file: $(calls POST /git/trees)"
 [ "$(calls POST /git/blobs | jq -r .body.content | grep -cxE 'require example.com/lib v1.3.0( // indirect)?')" -eq 2 ] ||
   fail "both go.mod files must require lib v1.3.0: $(calls POST /git/blobs | jq -r .body.content)"
 calls POST /git/blobs | jq -r .body.content | grep -q '^replace example.com/lib' && fail "a go.mod kept lib's replace"
@@ -833,6 +846,8 @@ calls DELETE "consumer/git/refs/heads/${promote_ref}$" | grep -q . || fail "its 
 [ "$(calls POST /git/commits | wc -l)" -eq 1 ] || fail "the promotion PR was not opened again on the new base: $(cat "${t}/out")"
 state '{"pr_details": {}}'
 # The promotion merges; the line goes.
+go mod edit -dropreplace=example.com/lib "${cw}/tools/lint/go.mod"
+go -C "${cw}/tools/lint" mod tidy 2>/dev/null
 for m in tools/bundle .; do
   go mod edit -dropreplace=example.com/lib "${cw}/${m}/go.mod"
   go -C "${cw}/${m}" get example.com/lib@v1.3.0 2>/dev/null
@@ -849,8 +864,8 @@ calls POST 'ci/git/blobs$' | jq -r .body.content | grep -qx '# inventory' || fai
 calls POST 'ci/pulls$' | jq -e '.body.title == "replaces.lock: drop example.com/lib, its consumers take upstream v1.3.0" and .body.base == "main"' >/dev/null ||
   fail "the deletion PR: $(calls POST 'ci/pulls$')"
 calls POST /graphql | grep -q SQUASH || fail "the deletion PR's auto-merge"
-"${root}/hack/check-replaces.sh" "${cw}" "${SEALHOUSE_REPLACES}" >/dev/null 2>&1 || fail "check-replaces refused the promoted consumer"
-ok "replace-promote checks the tag and every consumer's ci pin, opens one Go-Get carry per consumer with its nested modules first, leaves it to merge, reports it red, opens it again once it no longer merges, then deletes the line"
+"${root}/hack/check-replaces.sh" "${cw}" "${SEALHOUSE_REPLACES}" >"${t}/out" 2>&1 || fail "check-replaces refused the promoted consumer: $(cat "${t}/out")"
+ok "replace-promote checks the tag and every consumer's ci pin, opens one Go-Get carry per consumer with its nested modules first, only drops the replace where no package uses the module, leaves it to merge, reports it red, opens it again once it no longer merges, then deletes the line"
 
 # Vulnerability fixes: example.com/vulnlib v1.0.0's Bad is GO-2099-0001, fixed in v1.0.1.
 for v in v1.0.0 v1.0.1; do

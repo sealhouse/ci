@@ -65,6 +65,15 @@ promoted() {
   [ "$(go -C "${ci_root}/tools/semver" run . "$2" "${1#promote=}")" -ge 0 ]
 }
 
+# promote_met DIR MODULE DROP VERSION says whether the go.mod in DIR can do without its replace of MODULE, which
+# its build selects at VERSION: DROP is promote=vX.Y.Z and VERSION is at least vX.Y.Z, or no package DIR builds
+# or tests comes from MODULE, so MODULE is only in its module graph.
+promote_met() {
+  [[ "$3" == promote=* ]] || return 1
+  promoted "$3" "$4" && return 0
+  go -C "$1" mod why -m "$2" | grep -q '^(main module does not need module '
+}
+
 # upstream_pr OWNER/REPO PR prints {state: open|draft|merged|closed, merge_sha, url} for an upstream PR.
 upstream_pr() {
   local url="${GITHUB_API_URL:-https://api.github.com}/repos/$1/pulls/$2" out
