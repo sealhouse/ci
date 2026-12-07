@@ -104,7 +104,7 @@
     </section>
     <section class="card">
       <h2>Nightly test matrix <select id="stages" aria-label="Stages shown"><option value="last">Last nightly's stages</option><option value="all">Every recorded stage</option></select></h2>
-      <p class="small">The alpha on every supported cluster, the soak, the vulnerability scans and the reproducibility rebuilds.</p>
+      <p class="small">The alpha on every supported cluster, the soak, the vulnerability scans and the reproducibility rebuilds, over the last <span id="nightly-span"></span>. <a href="#nightly" id="nightly-more">Every nightly</a></p>
       <div class="scroll" id="nightly"></div>
     </section>
     <section class="card">
@@ -142,6 +142,14 @@
       <p class="small">The fork library releases ci's replaces.lock puts in place of upstream's modules, as of the latest report. Each fork's go.mod that requires the module should replace it with the line's release; the replaces pull requests do this. A line can go once upstream has a plain release that meets its drop condition: a version, or a release tag holding the upstream PR's merge.</p>
       <div class="scroll" id="replaces"></div>
       <details><summary>Every go.mod</summary><div class="scroll" id="replaces-table"></div></details>
+    </section>
+  </div>
+
+  <div class="tabpanel" id="tab-nightly" role="tabpanel" aria-label="Nightly history" hidden>
+    <section class="card">
+      <h2>Every nightly <select id="stages-all" aria-label="Stages shown"><option value="all">Every recorded stage</option><option value="last">Last nightly's stages</option></select></h2>
+      <p class="small"><a href="#reliability">Back to reliability</a> · each day's last nightly in the report, the newest on the right.</p>
+      <div class="scroll" id="nightly-all"></div>
     </section>
   </div>
 
