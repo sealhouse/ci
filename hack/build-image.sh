@@ -48,4 +48,5 @@ docker push "${ref}" >&2
 insecure=()
 case "${registry}" in localhost:*) insecure=(--insecure) ;; esac
 digest="$(crane digest "${insecure[@]}" "${ref}")"
+"${root}/hack/sign-image.sh" "${registry}/sealhouse/${IMAGE}@${digest}"
 echo "${IMAGE}@${digest}"

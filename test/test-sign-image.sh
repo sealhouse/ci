@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# test-sign-image.sh: sign-image.sh and verify-image.sh, with a cosign that records its calls.
+set -euo pipefail
+
+ci_root="$(cd "$(dirname "$0")/.." && pwd)"
+t="$(mktemp -d)"
+trap 'rm -rf "${t}"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok: $*"; }
+
+# A cosign that records its arguments, and fails verify when asked to.
+mkdir -p "${t}/bin"
+cat >"${t}/bin/cosign" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"${COSIGN_LOG}"
+[ "$1" != verify ] || [ -z "${COSIGN_VERIFY_FAILS:-}" ]
+SH
+chmod +x "${t}/bin/cosign"
+export PATH="${t}/bin:${PATH}" COSIGN_LOG="${t}/log"
+unset ACTIONS_ID_TOKEN_REQUEST_URL COSIGN_VERIFY_FAILS
+export GITHUB_REPOSITORY=sealhouse/fulcio GITHUB_SHA=1111111111111111111111111111111111111111
+sign() { "${ci_root}/hack/sign-image.sh" "$@" 2>"${t}/err"; }
+d=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+: >"${COSIGN_LOG}"
+sign "localhost:5001/sealhouse/fulcio@${d}" || fail "a local image: $(cat "${t}/err")"
+[ ! -s "${COSIGN_LOG}" ] || fail "a local image was signed: $(cat "${COSIGN_LOG}")"
+ok "an image in a localhost registry is left unsigned"
+
+! sign "ghcr.io/sealhouse/fulcio@${d}" || fail "signed without an OIDC token"
+grep -q "id-token: write" "${t}/err" || fail "no-token error: $(cat "${t}/err")"
+[ ! -s "${COSIGN_LOG}" ] || fail "cosign ran without a token"
+ok "a ghcr image without an OIDC token fails, naming the permission"
+
+export ACTIONS_ID_TOKEN_REQUEST_URL=https://token.example
+! sign "ghcr.io/sealhouse/fulcio:tag" || fail "signed a tag"
+grep -q "not pinned by digest" "${t}/err" || fail "tag error: $(cat "${t}/err")"
+ok "a reference by tag fails"
+
+sign "ghcr.io/sealhouse/fulcio@${d}" "localhost:5001/sealhouse/x@${d}" "ghcr.io/sealhouse/pqc-catalog@${d}" || fail "signing: $(cat "${t}/err")"
+verify() { echo "verify --certificate-identity-regexp ^https://github\\.com/sealhouse/ci/\\.github/workflows/merge\\.yaml@ --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository $2 --certificate-github-workflow-sha $3 $1"; }
+expected="sign --yes ghcr.io/sealhouse/fulcio@${d}
+$(verify "ghcr.io/sealhouse/fulcio@${d}" sealhouse/fulcio "${GITHUB_SHA}")
+sign --yes ghcr.io/sealhouse/pqc-catalog@${d}
+$(verify "ghcr.io/sealhouse/pqc-catalog@${d}" sealhouse/fulcio "${GITHUB_SHA}")"
+[ "$(cat "${COSIGN_LOG}")" = "${expected}" ] || fail "cosign calls: $(cat "${COSIGN_LOG}")"
+ok "each ghcr image is signed by digest, then verified as ci's merge workflow for this repository and commit"
+
+: >"${COSIGN_LOG}"
+! COSIGN_VERIFY_FAILS=1 sign "ghcr.io/sealhouse/fulcio@${d}" || fail "a signature that does not verify passed"
+ok "a signature that does not verify fails"
+
+# verify-image.sh, as the bump lane runs it: no OIDC token needed.
+unset ACTIONS_ID_TOKEN_REQUEST_URL
+c=2222222222222222222222222222222222222222
+: >"${COSIGN_LOG}"
+"${ci_root}/hack/verify-image.sh" "ghcr.io/sealhouse/tsa@${d}" sealhouse/timestamp-authority "${c}" || fail "verify"
+[ "$(cat "${COSIGN_LOG}")" = "$(verify "ghcr.io/sealhouse/tsa@${d}" sealhouse/timestamp-authority "${c}")" ] ||
+  fail "verify calls: $(cat "${COSIGN_LOG}")"
+ok "verify checks the merge workflow identity, the fork and the commit"
+! COSIGN_VERIFY_FAILS=1 "${ci_root}/hack/verify-image.sh" "ghcr.io/sealhouse/tsa@${d}" sealhouse/timestamp-authority "${c}" 2>"${t}/err" ||
+  fail "an unsigned image verified"
+grep -q "no signature from ci's merge workflow for sealhouse/timestamp-authority at ${c}" "${t}/err" || fail "unsigned error: $(cat "${t}/err")"
+ok "an image without that signature fails, naming the fork and commit"
+: >"${COSIGN_LOG}"
+"${ci_root}/hack/verify-image.sh" "localhost:5001/sealhouse/tsa@${d}" sealhouse/timestamp-authority "${c}" || fail "local verify"
+[ ! -s "${COSIGN_LOG}" ] || fail "a local image was verified"
+ok "a local image is not verified"

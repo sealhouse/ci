@@ -28,7 +28,7 @@ jobs:
           git -C ci checkout -q --detach "${GITHUB_SHA}"
           ci/hack/install-go.sh
       - name: Toolchain
-        run: ci/hack/tools.sh crane govulncheck
+        run: ci/hack/tools.sh crane cosign govulncheck
       - name: Bump
         env:
           BOT_APP_ID: ${{ secrets.SEALHOUSE_BOT_APP_ID }}
