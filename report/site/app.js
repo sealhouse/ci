@@ -289,15 +289,26 @@ function failures() {
   $("incidents").append(el("p", { class: "small", text: `Times are ${zone}.` }));
 }
 
+// The reliability tab shows this many of the latest nightlies; the nightly history shows them all.
+const RECENT_NIGHTLIES = 14;
+
 function nightly() {
-  const runs = rollup.nightly;
-  if (!runs.length) return empty($("nightly"), "No nightly run in the reported days yet.");
+  const recent = rollup.nightly.slice(-RECENT_NIGHTLIES);
+  $("nightly-span").textContent = recent.length === 1 ? "night" : `${recent.length} nights`;
+  $("nightly-more").textContent = `Every nightly (${rollup.nightly.length})`;
+  $("nightly-more").hidden = rollup.nightly.length <= recent.length;
+  matrix($("nightly"), recent, $("stages").value);
+  matrix($("nightly-all"), rollup.nightly, $("stages-all").value);
+}
+
+function matrix(into, runs, stages) {
+  if (!runs.length) return empty(into, "No nightly run in the reported days yet.");
   // A skipped matrix job is listed once by its bare name: "kind" stands for every "kind (…)" row.
   const base = (n) => n.replace(/ \(.*\)$/, "");
   const recorded = [...new Set(runs.flatMap((r) => Object.keys(r.jobs)))];
   const versions = (n) => recorded.filter((m) => m !== n && base(m) === n);
   // Either the stages the last nightly ran, or every stage any nightly in the report ran.
-  const shown = $("stages").value === "all" ? recorded
+  const shown = stages === "all" ? recorded
     : Object.keys(runs[runs.length - 1].jobs).flatMap((n) => (versions(n).length ? versions(n) : [n]));
   const names = [...new Set(shown)].filter((n) => !["changes", "record"].includes(n) && !versions(n).length).sort();
   const t = el("table", { class: "matrix" });
@@ -316,7 +327,8 @@ function nightly() {
     body.append(row);
   }
   t.append(body);
-  $("nightly").replaceChildren(t, el("p", { class: "small", text: "✓ passed · ✕ failed · – skipped because nothing it tests changed" }));
+  into.replaceChildren(t, el("p", { class: "small", text: "✓ passed · ✕ failed · – skipped because nothing it tests changed" }));
+  into.scrollLeft = into.scrollWidth;
 }
 
 function behind() {
@@ -624,12 +636,16 @@ function zones() {
 function show() {
   const [name, date] = location.hash.slice(1).split("/");
   const tab = $(`tab-${name}`) ? name : "overview";
+  // The nightly history has no tab of its own; it opens from the reliability tab.
+  const nav = tab === "nightly" ? "reliability" : tab;
   for (const a of document.querySelectorAll("[data-tab]")) {
-    if (a.dataset.tab === tab) a.setAttribute("aria-selected", "true");
+    if (a.dataset.tab === nav) a.setAttribute("aria-selected", "true");
     else a.removeAttribute("aria-selected");
   }
   for (const p of document.querySelectorAll(".tabpanel")) p.hidden = p.id !== `tab-${tab}`;
   for (const c of charts) c.resize();
+  // A hidden table has no width, so it scrolls to the newest night once shown.
+  for (const id of ["nightly", "nightly-all"]) $(id).scrollLeft = $(id).scrollWidth;
   if (tab === "day" && date && rollup && date !== $("day").value && okDays().some((d) => d.date === date)) {
     $("day").value = date;
     dayview(date);
@@ -648,6 +664,7 @@ async function main() {
     if (rollup.schema !== 1) throw new Error(`data/rollup.json has schema ${rollup.schema}, this page reads 1`);
     render();
     $("stages").addEventListener("change", nightly);
+    $("stages-all").addEventListener("change", nightly);
     const ok = okDays().map((d) => d.date).reverse();
     $("day").replaceChildren(...ok.map((d) => el("option", { value: d, text: d })));
     $("day").addEventListener("change", (e) => { history.replaceState(null, "", `#day/${e.target.value}`); dayview(e.target.value); });
