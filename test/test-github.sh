@@ -169,6 +169,28 @@ retry_with "${rep_steps}" "$(rep_commit "Replace modules as ci's replaces.lock 1
 [ -z "$(calls PUT 'pulls/1/update-branch$')" ] || fail "took a replaces subject someone else wrote"
 grep -q 'PR 1 .*needs a maintainer: pr / pr' "${t}/out" || fail "a PR main has no replace for not reported"
 grep -qx '      - name: Replaces' "${hack}/../.github/workflows/pr.yaml" || fail "the PR lane's Replaces step, which replace_retry names, has gone"
+# The lane as it is now: the checks and the e2e tests in jobs of their own, and the pr job failing for either.
+red_split='[{"id": 501, "name": "pr / checks", "status": "completed", "conclusion": "failure"},
+  {"id": 502, "name": "pr / pr", "status": "completed", "conclusion": "failure"},
+  {"id": 503, "name": "pr / e2e", "status": "completed", "conclusion": "skipped"}]'
+gate_steps='[{"name": "Checks and e2e", "conclusion": "failure"}]'
+split_with() { # CHECKS_STEPS [E2E_CONCLUSION E2E_STEPS]
+  local r
+  r="$(jq -c --arg e "${2:-skipped}" 'map(if .id == 503 then .conclusion = $e else . end)' <<<"${red_split}")"
+  update_with "{\"sha1\": ${r}, \"sha2\": ${green}}" "${behind}" \
+    "$(jq -nc --argjson s "$1" --argjson g "${gate_steps}" --argjson e "${3:-[]}" --argjson c "${op_rep}" \
+      '{jobs: {"501": {steps: $s}, "502": {steps: $g}, "503": {steps: $e}}, compare_commits: {"sha1...main": $c}}')"
+}
+split_with "${rep_steps}"
+calls PUT 'pulls/1/update-branch$' | jq -e '.body.expected_head_sha == "sha1"' >/dev/null ||
+  fail "a PR whose checks failed only at Replaces was not tried on main for its pr job's failure: $(cat "${t}/out")"
+split_with "${rep_steps}" success '[{"name": "E2E", "conclusion": "success"}]'
+calls PUT 'pulls/1/update-branch$' | grep -q . || fail "a PR with green e2e tests that failed only at Replaces was not tried on main"
+split_with "${rep_steps}" failure '[{"name": "E2E", "conclusion": "failure"}]'
+[ -z "$(calls PUT 'pulls/1/update-branch$')" ] || fail "tried a PR again that failed its e2e tests"
+split_with "${test_steps}"
+[ -z "$(calls PUT 'pulls/1/update-branch$')" ] || fail "tried a PR again that failed its unit tests"
+grep -qx '      - name: Checks and e2e' "${hack}/../.github/workflows/pr.yaml" || fail "the PR lane's Checks and e2e step, which replace_retry names, has gone"
 ok "bump-update tries a PR that failed only at Replaces again once main has merged a replaces PR, and no other failed PR"
 
 update_with "{\"sha1\": ${green}, \"sha2\": ${green}}" '{"ci-pin/bbb": 1}'

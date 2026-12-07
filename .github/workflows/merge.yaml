@@ -13,9 +13,24 @@ on:
         type: boolean
         default: false
       publish:
-        description: make target to run on the merged commit
+        description: make target to run on the merged commit; with upgrade, the target that only builds and pushes
         type: string
         default: ''
+      upgrade:
+        description: >-
+          make target that runs the upgrade test on one Kubernetes minor, KIND_VERSION, or ci's newest when empty;
+          set it and promote to run each minor as its own job. The caller then holds a concurrency group over the
+          whole run, as the alpha must not move between publish and promote.
+        type: string
+        default: ''
+      promote:
+        description: make target that moves the alpha to what publish pushed, once every minor passed
+        type: string
+        default: ''
+      max-parallel:
+        description: how many minors' upgrade tests run at once
+        type: number
+        default: 4
     secrets:
       dispatch-app-id:
         required: false
@@ -78,7 +93,7 @@ jobs:
 
       # Local lanes use the local registry.
       - name: Registry
-        if: inputs.image || inputs.publish != ''
+        if: inputs.image || (inputs.publish != '' && inputs.upgrade == '')
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
@@ -107,7 +122,7 @@ jobs:
           echo "pushed ${image} (tag ${tag})"
 
       - name: Publish
-        if: inputs.publish != ''
+        if: inputs.publish != '' && inputs.upgrade == ''
         run: |
           set -euo pipefail
           if [ -z "${SEALHOUSE_CI:-}" ]; then
@@ -138,7 +153,7 @@ jobs:
 
       # Local lanes do this from merge.sh.
       - name: Hand off
-        if: inputs.image || inputs.publish != ''
+        if: inputs.image || (inputs.publish != '' && inputs.upgrade == '')
         env:
           DISPATCH_APP_ID: ${{ secrets.dispatch-app-id }}
           DISPATCH_APP_KEY: ${{ secrets.dispatch-app-key }}
@@ -157,6 +172,238 @@ jobs:
           fi
 
       # setup-envtest installs read-only.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # With upgrade set: publish pushes the operator, bundle and candidate catalog; each minor runs the upgrade test on
+  # its own runner; promote moves the alpha once all pass. The caller's concurrency group keeps runs apart.
+  publish:
+    if: inputs.upgrade != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      alpha-env: ${{ steps.publish.outputs.alpha-env }}
+      skipped: ${{ steps.publish.outputs.skipped }}
+      minors: ${{ steps.publish.outputs.minors }}
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SHA: ${{ github.event.after }}
+      HEAD_REPO: https://github.com/${{ github.repository }}.git
+      KUBECONFIG: ''
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          [ -n "${SHA}" ] && [ "${SHA}" != 0000000000000000000000000000000000000000 ] || { echo "the push event names no commit" >&2; exit 1; }
+          "${CI_DIR}/hack/checkout.sh" "${SHA}"
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh"
+
+      - name: Registry
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [ -z "${SEALHOUSE_CI:-}" ] || exit 0
+          printf '%s' "${TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+          echo "REGISTRY_HOST=ghcr.io" >>"${GITHUB_ENV}"
+
+      - name: Publish
+        id: publish
+        run: |
+          set -euo pipefail
+          if [ -z "${SEALHOUSE_CI:-}" ]; then
+            export CATALOG_REPO="${RUNNER_TEMP}/pqc-catalog"
+            git clone -q https://github.com/sealhouse/pqc-catalog.git "${CATALOG_REPO}"
+            # The last merge's catalog is recorded by another workflow.
+            for _ in $(seq 20); do
+              recorded="$(sed -n 's/^CATALOG_IMAGE=//p' "${CATALOG_REPO}/alpha/head.env" 2>/dev/null || true)"
+              [ -n "${recorded}" ] || break
+              [ "${recorded##*@}" != "$(crane digest ghcr.io/sealhouse/pqc-catalog:alpha)" ] || break
+              sleep 30
+              git -C "${CATALOG_REPO}" pull -q --ff-only
+            done
+          fi
+          echo "minors=$("${CI_DIR}/hack/kind-minors.sh")" >>"${GITHUB_OUTPUT}"
+          # As for images: the alpha already carries a commit that publishes the same thing.
+          published="$(sed -n 's/^OPERATOR_COMMIT=//p' "${CATALOG_REPO:?}/alpha/head.env" 2>/dev/null || true)"
+          if [ -n "${published}" ] && git merge-base --is-ancestor "${published}" HEAD 2>/dev/null &&
+            "${CI_DIR}/hack/same-image.sh" . "${published}" HEAD; then
+            echo "the alpha's ${published:0:12} already publishes this; nothing to publish"
+            echo "skipped=true" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          make "${{ inputs.publish }}"
+          echo "alpha-env=$(base64 -w0 dist/alpha.env)" >>"${GITHUB_OUTPUT}"
+
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  upgrade:
+    needs: publish
+    if: needs.publish.outputs.skipped != 'true'
+    name: upgrade (${{ matrix.minor }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        include: ${{ fromJSON(needs.publish.outputs.minors) }}
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SHA: ${{ github.event.after }}
+      HEAD_REPO: https://github.com/${{ github.repository }}.git
+      KUBECONFIG: ''
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: '"${CI_DIR}/hack/checkout.sh" "${SHA}"'
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh"
+
+      - name: Registry
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [ -z "${SEALHOUSE_CI:-}" ] || exit 0
+          printf '%s' "${TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+          echo "REGISTRY_HOST=ghcr.io" >>"${GITHUB_ENV}"
+
+      - name: Upgrade test
+        env:
+          ALPHA_ENV_B64: ${{ needs.publish.outputs.alpha-env }}
+          KIND_VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          base64 -d <<<"${ALPHA_ENV_B64}" >dist/alpha.env
+          make "${{ inputs.upgrade }}"
+
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  promote:
+    needs: [publish, upgrade]
+    if: always() && needs.publish.result == 'success' && (needs.publish.outputs.skipped == 'true' || needs.upgrade.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SHA: ${{ github.event.after }}
+      HEAD_REPO: https://github.com/${{ github.repository }}.git
+      SKIPPED: ${{ needs.publish.outputs.skipped }}
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: '"${CI_DIR}/hack/checkout.sh" "${SHA}"'
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh"
+
+      - name: Registry
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [ -z "${SEALHOUSE_CI:-}" ] || exit 0
+          printf '%s' "${TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+          echo "REGISTRY_HOST=ghcr.io" >>"${GITHUB_ENV}"
+
+      - name: Promote
+        if: env.SKIPPED != 'true'
+        env:
+          ALPHA_ENV_B64: ${{ needs.publish.outputs.alpha-env }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SEALHOUSE_CI:-}" ]; then
+            export CATALOG_REPO="${RUNNER_TEMP}/pqc-catalog"
+            git clone -q https://github.com/sealhouse/pqc-catalog.git "${CATALOG_REPO}"
+            export GIT_AUTHOR_NAME=sealhouse-bot GIT_AUTHOR_EMAIL=sealhouse-bot@sealhouse.invalid
+            export GIT_COMMITTER_NAME=sealhouse-bot GIT_COMMITTER_EMAIL=sealhouse-bot@sealhouse.invalid
+            echo "CATALOG_REPO=${CATALOG_REPO}" >>"${GITHUB_ENV}"
+          fi
+          mkdir -p dist
+          base64 -d <<<"${ALPHA_ENV_B64}" >dist/alpha.env
+          make "${{ inputs.promote }}"
+
+      # Local lanes do this from merge.sh.
+      - name: Hand off
+        env:
+          DISPATCH_APP_ID: ${{ secrets.dispatch-app-id }}
+          DISPATCH_APP_KEY: ${{ secrets.dispatch-app-key }}
+        run: |
+          set -euo pipefail
+          [ -z "${SEALHOUSE_CI:-}" ] || exit 0
+          if [ "${SKIPPED}" != true ]; then
+            "${CI_DIR}/hack/request-lane.sh" sealhouse-catalog.yaml "head-env=$(base64 -w0 "${CATALOG_REPO:?}/alpha/head.env")"
+          fi
+          "${CI_DIR}/hack/request-lane.sh" sealhouse-bump-update.yaml
+
       - name: Workspace removable
         if: always()
         run: chmod -R u+w .

@@ -79,3 +79,13 @@ if tools kind; then fail "used a release URL for another version"; fi
 grep -q 'KIND_BIN is not v0.33.0' "${t}/out" || fail "the version mismatch not reported: $(cat "${t}/out")"
 if tools helm; then fail "accepted a tool tools.lock does not have"; fi
 ok "tools.sh refuses a bad sha256, a release of another version and an unknown tool"
+
+# kind-minors: the newest minor runs on KIND_NODE, the rest on their KIND_NODE_X_Y, newest first.
+minors="$("${ci_root}/hack/kind-minors.sh")"
+want="$(grep -cE '^KIND_NODE_[0-9]+_[0-9]+=' "${ci_root}/images.lock")"
+jq -e --argjson n "$((want + 1))" 'length == $n and .[0].version == "" and all(.[1:][]; .version == .minor)' <<<"${minors}" >/dev/null ||
+  fail "kind-minors: ${minors}"
+[ "$(jq -r '.[0].minor' <<<"${minors}")" = "$(sed -nE 's#^KIND_NODE=[^:]+:v([0-9]+\.[0-9]+)\..*#\1#p' "${ci_root}/images.lock")" ] ||
+  fail "kind-minors names the newest minor $(jq -r '.[0].minor' <<<"${minors}")"
+[ "$(jq -r '.[].minor' <<<"${minors}")" = "$(jq -r '.[].minor' <<<"${minors}" | sort -rV)" ] || fail "kind-minors is not newest first: ${minors}"
+ok "kind-minors lists every kind node minor images.lock pins, newest first"
