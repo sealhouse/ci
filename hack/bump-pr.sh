@@ -22,6 +22,7 @@ component="${BASH_REMATCH[1]}" digest="${BASH_REMATCH[2]}"
 short="${commit:0:12}"
 tagged="$(crane digest "${crane_args[@]}" "${registry}/${gh_org}/${component}:${branch//\//-}-${short}")"
 [ "${tagged}" = "${digest}" ] || { echo "${component} ${branch} ${short} is ${tagged}, not ${digest}" >&2; exit 1; }
+"${root}/hack/verify-image.sh" "${image}" "${gh_org}/${fork}" "${commit}"
 
 GH_TOKEN="$(gh_app_token "${BOT_APP_ID:?}" "${BOT_APP_KEY:?}" '{"contents":"write","pull_requests":"write","members":"read"}' secure-sign-pqc-operator)"
 export GH_TOKEN

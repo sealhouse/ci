@@ -9,7 +9,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mapfile -t ignored < <(sed -n '/paths-ignore:/,/^  [a-z]/p' .github/workflows/sealhouse-repin.yaml | sed -n 's/^ *- \(hack\/[^ ]*\)$/\1/p')
 [ "${#ignored[@]}" -gt 0 ] || fail "no hack/ paths in repin's paths-ignore"
-operator=(build-image.sh scc-namespace.sh test-arbitrary-uid.sh verify-base-images.sh)
+operator=(build-image.sh scc-namespace.sh sign-image.sh test-arbitrary-uid.sh verify-base-images.sh)
 
 # What the callers run: the reusable workflows and every hack/ file repin does not ignore.
 reach=(.github/workflows/pr.yaml .github/workflows/merge.yaml .github/workflows/sync-merge-guard.yaml)
