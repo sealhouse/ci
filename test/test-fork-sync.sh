@@ -434,3 +434,47 @@ grep -q 'cannot look up upstream PR #44' "${t}/err" || fail "unexpected failure:
 if git -C "${fork}" rev-parse -q --verify refs/heads/rhtas/sync >/dev/null; then fail "a failed lookup wrote rhtas/sync"; fi
 curl -fs -X POST -d '{"fail_paths": []}' "${GITHUB_API_URL}/__state" >/dev/null
 echo "ok: a failed PR lookup stops the sync"
+
+# A module an example replaces with ../, as sigstore-go's examples do. One carry bumps example.com/other in both;
+# another bumps example.com/dep in the library alone, the example tidied with it but not named.
+nested_up="${t}/nested-upstream"
+mkdir -p "${nested_up}/example"
+git -C "${nested_up}" init -q -b main
+printf 'module example.com/lib\n\ngo %s\n' "${gover}" >"${nested_up}/go.mod"
+printf 'package lib\n\nimport (\n\t_ "example.com/dep"\n\t_ "example.com/other"\n)\n' >"${nested_up}/lib.go"
+go -C "${nested_up}" get example.com/dep@v1.0.0 example.com/other@v1.0.0 2>/dev/null
+printf 'module example.com/lib/example\n\ngo %s\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../\n' "${gover}" \
+  >"${nested_up}/example/go.mod"
+printf 'package main\n\nimport _ "example.com/lib"\n\nfunc main() {}\n' >"${nested_up}/example/main.go"
+go -C "${nested_up}/example" mod tidy 2>/dev/null
+git -C "${nested_up}" add -A
+git -C "${nested_up}" commit -q -m "upstream: lib and its example"
+nested="${t}/nested-fork"
+git clone -q -o upstream "${nested_up}" "${nested}"
+git -C "${nested}" switch -q -c rhtas/main
+go -C "${nested}" get example.com/other@v1.1.0 2>/dev/null
+go -C "${nested}" mod tidy 2>/dev/null
+go -C "${nested}/example" get example.com/other@v1.1.0 2>/dev/null
+go -C "${nested}/example" mod tidy 2>/dev/null
+git -C "${nested}" commit -q -am "UPSTREAM: <drop>: Bump example.com/other
+
+Go-Get: . example.com/other@v1.1.0
+Go-Get: example example.com/other@v1.1.0"
+go -C "${nested}" get example.com/dep@v1.1.0 2>/dev/null
+go -C "${nested}" mod tidy 2>/dev/null
+go -C "${nested}/example" mod tidy 2>/dev/null
+git -C "${nested}" commit -q -am "UPSTREAM: <drop>: Bump example.com/dep
+
+Go-Get: . example.com/dep@v1.1.0"
+echo upstream >"${nested_up}/NEWS"
+git -C "${nested_up}" add NEWS
+git -C "${nested_up}" commit -q -m "upstream: news"
+out="$("${sync}" "${nested}" 2>&1)" || fail "sync with a nested module failed: ${out}"
+[ "$(grep -c '^regenerated .*Bump example.com/' <<<"${out}")" = 2 ] || fail "carries not regenerated: ${out}"
+git -C "${nested}" worktree add -q "${t}/nested-sync" rhtas/sync
+for dir in . example; do
+  go -C "${t}/nested-sync/${dir}" mod tidy -diff >/dev/null 2>&1 || fail "rhtas/sync leaves ${dir} untidy"
+  git -C "${nested}" diff --quiet rhtas/main rhtas/sync -- "${dir}/go.mod" "${dir}/go.sum" ||
+    fail "rhtas/sync's ${dir} go.mod or go.sum differs from rhtas/main's"
+done
+echo "ok: bumps in a module an example replaces with ../ leave every module as the fork has it"

@@ -214,8 +214,12 @@ g worktree add -q --detach "${work}" "${merge}"
 
 # regenerate COMMIT redoes a <drop> carry's Go-Get bumps, Go-Replaces and Ci-Pin.
 regenerate() {
-  local c="$1" dir modver module want have build cmp old_version rep_version
-  while read -r dir modver; do
+  local c="$1" line dir modver module want have build cmp old_version rep_version gets=() bumps=() tidy=()
+  mapfile -t gets < <(go_gets "${c}")
+  # Every bump is checked against the tree before any is made: a bump in one module can leave another that
+  # replaces it, such as an example using ../.., needing its go.mod updated until that module's own bump runs.
+  for line in "${gets[@]}"; do
+    read -r dir modver <<<"${line}"
     module="${modver%@*}"
     want="${modver#*@}"
     # A failed go list must stop the sync, never drop a fix.
@@ -234,6 +238,19 @@ regenerate() {
       echo "  ${dir}: upstream has ${module} ${have} (carry wants ${want})"
       continue
     fi
+    bumps+=("${line}")
+  done
+  # A bump changes what a module replacing the bumped one with a local path needs, such as an example using
+  # ../.., whether or not the carry names it; each module tidy before the bumps is tidied after them.
+  if [ "${#bumps[@]}" -gt 0 ]; then
+    while read -r dir; do
+      go -C "${work}/${dir}" mod tidy -diff >/dev/null 2>&1 && tidy+=("${dir}")
+    done < <(git -C "${work}" ls-files '*go.mod' 'go.mod' | grep -v '/testdata/' | xargs -r -n1 dirname | sort -u)
+  fi
+  for line in "${bumps[@]}"; do
+    read -r dir modver <<<"${line}"
+    module="${modver%@*}"
+    want="${modver#*@}"
     # A replace by a fork release older than the bump would undo it; the bump takes the module past the fork.
     old_version="" rep_version=""
     read -r old_version rep_version < <(go mod edit -json "${work}/${dir}/go.mod" |
@@ -245,7 +262,11 @@ regenerate() {
     go -C "${work}/${dir}" get "${module}@${want}" >/dev/null 2>&1 &&
       go -C "${work}/${dir}" mod tidy >/dev/null 2>&1 ||
       { echo "go get ${module}@${want} in ${dir} failed on ${upstream_branch} $(g rev-parse --short "${tip}")" >&2; return 1; }
-  done < <(go_gets "${c}")
+  done
+  for dir in "${tidy[@]}"; do
+    go -C "${work}/${dir}" mod tidy >/dev/null 2>&1 ||
+      { echo "go mod tidy in ${dir} failed on ${upstream_branch} $(g rev-parse --short "${tip}")" >&2; return 1; }
+  done
   if trailers "${c}" Go-Replaces | grep -qx 'replaces.lock'; then
     "${root}/hack/apply-replaces.sh" "${work}" ||
       { echo "apply-replaces.sh failed on ${upstream_branch} $(g rev-parse --short "${tip}")" >&2; return 1; }
