@@ -9,6 +9,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091
 source "${root}/hack/github.sh"
+# shellcheck disable=SC1091
+source "${root}/hack/retarget.sh"
 
 [ $# -eq 1 ] || { echo "usage: $0 ROWS" >&2; exit 2; }
 rows="$1"
@@ -22,59 +24,12 @@ ci="${work}/ci"
 git clone -q --filter=blob:none -b main "${base_url}/ci.git" "${ci}"
 cp "${ci}/images.lock" "${work}/merged.lock"
 
-entries() { grep -vE '^(#|[[:space:]]*$)' "${ci}/watch.lock"; }
-
-# targets NOTE prints the <repo>:<path> words a note starts with, as watch.sh reads them.
-targets() {
-  local w
-  for w in $1; do
-    [[ "${w}" =~ ^[a-z0-9-]+:[^[:space:]]+$ ]] || break
-    echo "${w}"
-  done
-}
-
-ere() { sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"; }
-
 join() {
   local out="" i
   for ((i = 1; i <= $#; i++)); do
     if [ "${i}" -eq 1 ]; then out="${!i}"; elif [ "${i}" -eq $# ]; then out+=" and ${!i}"; else out+=", ${!i}"; fi
   done
   echo "${out}"
-}
-
-# retarget FILE REF TAGS moves FILE's pins of REF's repository, untagged or at a tag matching TAGS, to REF.
-# It fails when FILE has none.
-retarget() {
-  local file="$1" ref="$2" tags="$3" name="${2%@*}" repo tag r
-  repo="${name%:*}" tag="${name##*:}" r="$(ere "${name%:*}")"
-  grep -qE "${r}(:(${tags}))?@sha256:[0-9a-f]{64}" "${file}" || return 1
-  sed -E -i -e "s#${r}:(${tags})@sha256:[0-9a-f]{64}#${repo}:${tag}@${ref##*@}#g" \
-    -e "s#${r}@sha256:[0-9a-f]{64}#${repo}@${ref##*@}#g" "${file}"
-}
-
-# retarget_repo REPO TREE LOCK moves the files of REPO's clone TREE that watch.lock names to LOCK's pins,
-# and sets moved to the pins that moved.
-retarget_repo() {
-  local repo="$1" tree="$2" lock="$3" name policy note target path ref tags file files
-  : >"${work}/moved"
-  while read -r name policy note; do
-    while read -r target; do
-      [ "${target%%:*}" = "${repo}" ] || continue
-      path="${target#*:}"
-      ref="$(sed -n "s/^${name}=//p" "${lock}")"
-      tags="$(ere "$(sed -E 's/^[^@]*:([^:@]+)@.*$/\1/' <<<"${ref}")")"
-      [ "${policy}" != release ] || tags='v?[0-9]+\.[0-9]+\.[0-9]+'
-      files="$(git -C "${tree}" ls-files -- ":(glob)${path}")"
-      [ -n "${files}" ] || { echo "${repo}: ${path}, which watch.lock names for ${name}, matches no file" >&2; failed=1; continue; }
-      while read -r file; do
-        retarget "${tree}/${file}" "${ref}" "${tags}" ||
-          { echo "${repo}: ${file}, which watch.lock names for ${name}, does not pin its image" >&2; failed=1; continue; }
-        git -C "${tree}" diff --quiet -- "${file}" || echo "${name}" >>"${work}/moved"
-      done <<<"${files}"
-    done < <(targets "${note}")
-  done < <(entries)
-  mapfile -t moved < <(sort -u "${work}/moved")
 }
 
 # close_pr FULL NUMBER BRANCH WHY comments WHY on a watch PR, closes it and deletes its branch.
@@ -203,7 +158,7 @@ if [ -n "${builder}" ]; then
   fi
 fi
 
-retarget_repo ci "${ci}" "${ci}/images.lock"
+retarget_repo ci "${ci}" "${ci}/images.lock" "${ci}/watch.lock"
 for name in "${moved[@]}"; do
   printf '%s\n' "${took[@]}" | grep -q "^${name} " || took+=("${name}")
 done
@@ -212,7 +167,7 @@ open_pr ci "${ci}" "Update $(join "${took[@]}")" "${body}" || failed=1
 
 operator="${work}/secure-sign-pqc-operator"
 git clone -q --filter=blob:none -b main "${base_url}/secure-sign-pqc-operator.git" "${operator}"
-retarget_repo secure-sign-pqc-operator "${operator}" "${work}/merged.lock"
+retarget_repo secure-sign-pqc-operator "${operator}" "${work}/merged.lock" "${ci}/watch.lock"
 s=""
 [ "${#moved[@]}" -le 1 ] || s=s
 open_pr secure-sign-pqc-operator "${operator}" "Take ci's $(join "${moved[@]}") pin${s}" \

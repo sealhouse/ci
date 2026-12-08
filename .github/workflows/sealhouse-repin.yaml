@@ -35,6 +35,7 @@ on:
       - hack/report-rollup.sh
       - hack/report-run.sh
       - hack/report-site.sh
+      - hack/retarget.sh
       - hack/soak-record.sh
       - hack/soak.sh
       - hack/status.sh

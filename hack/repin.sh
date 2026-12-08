@@ -5,6 +5,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091
 source "${root}/hack/github.sh"
+# shellcheck disable=SC1091
+source "${root}/hack/retarget.sh"
 
 sha="$1"
 [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "bad commit ${sha}" >&2; exit 1; }
@@ -50,6 +52,24 @@ for f in ${callers}; do
   "${root}/hack/pin-ci.sh" "${sha}" "${work}/${f}"
   cmp -s "${work}/${f}" "${work}/${f}.old" || specs+=(".github/workflows/${f}=${work}/${f}")
 done
+# The operator's files watch.lock names must match the ci it pins, so they move in the same commit, made from one
+# clone: a caller can pin a watched image too.
+if [ "${repo}" = secure-sign-pqc-operator ]; then
+  failed=0
+  git clone -q --filter=blob:none -b "${base}" "${SEALHOUSE_GIT_BASE:-https://github.com/${gh_org}}/${repo}.git" "${work}/tree"
+  for f in ${callers}; do cp "${work}/${f}" "${work}/tree/.github/workflows/${f}"; done
+  retarget_repo "${repo}" "${work}/tree" "${IMAGES_LOCK:-${root}/images.lock}" "${WATCH_LOCK:-${root}/watch.lock}"
+  [ "${failed}" -eq 0 ] || exit 1
+  specs=()
+  while read -r f; do
+    specs+=("${f}=${work}/tree/${f}")
+  done < <(git -C "${work}/tree" diff --name-only)
+  case "${#moved[@]}" in
+    0) ;;
+    1) body="Takes ci's ${moved[0]} pin." ;;
+    *) body="Takes ci's $(printf '%s, ' "${moved[@]:0:${#moved[@]}-1}" | sed 's/, $//') and ${moved[-1]} pins." ;;
+  esac
+fi
 if [ "${#specs[@]}" -eq 0 ]; then
   echo "${repo}: already pins ${short}"
   exit 0
