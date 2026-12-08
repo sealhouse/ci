@@ -1,4 +1,12 @@
 date	pin	policy	state	pinned	pinned_built	latest	latest_built	take	problem
+2026-12-08T10:15:40Z	HI_GO_BUILDER	follow	ok	1.27.4	2026-12-02T02:32:04Z	1.27.4	2026-12-08T01:11:55Z		
+2026-12-08T10:15:40Z	HI_CORE_RUNTIME	follow	stale	2.43	2026-11-28T07:44:35Z	2.43	2026-12-07T21:08:52Z	registry.access.redhat.com/hi/core-runtime:latest@sha256:9886d01388bed8403de717dceeb1deedcbab60f736c5f2547949231036284f60	HI_CORE_RUNTIME: the pin is 9 days behind registry.access.redhat.com/hi/core-runtime:latest; HI_CORE_RUNTIME: pin HI_CORE_RUNTIME=registry.access.redhat.com/hi/core-runtime:latest@sha256:9886d01388bed8403de717dceeb1deedcbab60f736c5f2547949231036284f60
+2026-12-08T10:15:40Z	HI_NGINX	follow	stale	1.30.8	2026-11-27T19:34:36Z	1.30.8	2026-12-07T22:51:20Z	registry.access.redhat.com/hi/nginx:latest@sha256:131a3c0445cc2c02bddb70d4219e255c8cf2967ef3265a3db56249f3a361eb33	HI_NGINX: the pin is 10 days behind registry.access.redhat.com/hi/nginx:latest; HI_NGINX: pin HI_NGINX=registry.access.redhat.com/hi/nginx:latest@sha256:131a3c0445cc2c02bddb70d4219e255c8cf2967ef3265a3db56249f3a361eb33 (secure-sign-pqc-operator:versions/*/images.env)
+2026-12-08T10:15:40Z	OPM	release	ok	v1.74.0		v1.74.0			
+2026-12-08T10:15:40Z	KIND_NODE	none	unwatched						
+2026-12-08T10:15:40Z	REGISTRY	none	unwatched						
+2026-12-08T10:15:40Z	MICROSHIFT	minor	ok	5.0		5.0			
+2026-12-08T10:15:40Z	Go	go	ok	1.27.4		1.27.4			
 2026-12-07T10:15:33Z	HI_GO_BUILDER	follow	ok	1.27.4	2026-12-02T02:32:04Z	1.27.4	2026-12-04T21:09:40Z		
 2026-12-07T10:15:33Z	HI_CORE_RUNTIME	follow	ok	2.43	2026-11-28T07:44:35Z	2.43	2026-12-04T05:03:02Z		
 2026-12-07T10:15:33Z	HI_NGINX	follow	ok	1.30.8	2026-11-27T19:34:36Z	1.30.8	2026-12-04T19:27:15Z		
