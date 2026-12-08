@@ -56,12 +56,13 @@ bump_only() {
       ($l | length) == 2 and ($l[0] | startswith("-" + $k)) and ($l[1] | test("^\\+" + $k + $i + "[0-9a-f]{64}$"))' >/dev/null
 }
 
-# watch_only reads a watch PR's files and passes when each change is one watch-pr.sh makes, by ci main's watch.lock.
+# watch_only [PIN] reads a watch PR's files and passes when each change is one watch-pr.sh makes, by ci main's watch.lock.
+# With PIN, for a ci-pin PR on the operator, its callers' pins may also move to PIN, as repin.sh moves them together.
 # On ci: a watched pin's digest, and a release pin's vX.Y.Z tag, in images.lock and the ci files its note names; a minor
 # family's new pin, with its version added to the nightly's matrix; GO in tools.lock. On another repo: the files the notes
 # name moving to ci main's pins.
 watch_only() {
-  local files lock images pins name policy note ref
+  local files lock images pins name policy note ref cipin="${1:-}"
   files="$(cat)"
   lock="$(gh_file "${gh_org}/ci" watch.lock)" && images="$(gh_file "${gh_org}/ci" images.lock)" || return 1
   pins="$(while read -r name policy note; do
@@ -75,12 +76,15 @@ watch_only() {
       jq -Rsc --arg n "${name}" --arg p "${policy}" --arg r "${ref%@*}" --arg d "${ref##*@}" \
         '{name: $n, policy: $p, image: ($r | sub(":[^:/]*$"; "")), digest: $d, targets: (split("\n") | map(select(. != "")))}'
   done < <(grep -vE '^(#|[[:space:]]*$)' <<<"${lock}") | jq -sc .)"
-  jq -e --arg repo "${repo}" --argjson pins "${pins}" '
+  jq -e --arg repo "${repo}" --arg cipin "${cipin}" --argjson pins "${pins}" '
     def esc: gsub("(?<c>[][.\\\\+*?(){}|^$])"; "\\\(.c)");
     def ref($p): esc as $i | $p | if .policy == "release" then $i + "(?<t>:v?[0-9]+\\.[0-9]+\\.[0-9]+)?" else $i + "(?<t>:[^@\\s\"'"'"']+)?" end;
     def norm: reduce ($pins[] | select(.policy != "minor")) as $p (.;
         gsub(($p.image | ref($p)) + "@sha256:[0-9a-f]{64}"; "\($p.image)\(if .t == null then "" elif $p.policy == "release" then ":V" else .t end)@D"))
-      | sub("^GO=[0-9]+\\.[0-9]+\\.[0-9]+ [0-9a-f]{64}$"; "GO=");
+      | sub("^GO=[0-9]+\\.[0-9]+\\.[0-9]+ [0-9a-f]{64}$"; "GO=")
+      | if $cipin == "" then . else
+          gsub("(?<a>sealhouse/ci/\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN") end;
+    def caller($f): $cipin != "" and ($f | test("^\\.github/workflows/sealhouse-[a-z-]+\\.yaml$"));
     def lines($c): (.patch // "") | split("\n") | map(select(startswith($c)) | .[1:]);
     def target($f): any($pins[].targets[]; . as $t | startswith($repo + ":") and
       ($f | test("^" + ($t | ltrimstr($repo + ":") | esc | gsub("\\\\\\*"; "[^/]*")) + "$")));
@@ -91,12 +95,14 @@ watch_only() {
     ($added | map(split("=")[0] | capture("_(?<x>[0-9]+)_(?<y>[0-9]+)$") | "\(.x).\(.y)")) as $versions |
     length > 0 and all(.[];
       .filename as $f | .status == "modified" and
-      (if $repo == "ci" then ($f == "images.lock" or $f == "tools.lock" or $f == ".github/workflows/sealhouse-nightly.yaml" or target($f)) else target($f) end) and
+      (if $repo == "ci" then ($f == "images.lock" or $f == "tools.lock" or $f == ".github/workflows/sealhouse-nightly.yaml" or target($f)) else target($f) or caller($f) end) and
       (lines("-") | map(norm)) == (lines("+") | map(select(. as $l | $added | index($l) | not))
         | map(if $f == ".github/workflows/sealhouse-nightly.yaml" then reduce $versions[] as $v (.; sub(", \u0027" + ($v | esc) + "\u0027\\]$"; "]")) else . end)
         | map(norm)) and
       ($repo == "ci" or all(lines("+")[]; . as $l | all($pins[] | select(.policy != "minor"); . as $p |
-        [$l | scan(($p.image | esc) + "(?::[^@\\s\"'"'"']+)?@(sha256:[0-9a-f]{64})")[0]] | all(. == $p.digest)))))' <<<"${files}" >/dev/null
+        [$l | scan(($p.image | esc) + "(?::[^@\\s\"'"'"']+)?@(sha256:[0-9a-f]{64})")[0]] | all(. == $p.digest)))) and
+      ($cipin == "" or all(lines("+")[]; [scan("sealhouse/ci/\\.github/workflows/[a-z-]+\\.yaml@([0-9a-f]{40})"), scan("^ *ci-ref: ([0-9a-f]{40})")]
+        | all(.[]; .[0] == $cipin))))' <<<"${files}" >/dev/null
 }
 
 waiting="" stale=""
@@ -135,8 +141,11 @@ while read -r number ref sha author; do
   files="$(gh_api GET "/repos/${full}/pulls/${number}/files?per_page=100")"
   case "${ref}" in
     ci-pin/*)
-      pin="$(jq -r '[.[].patch // "" | split("\n")[] | select(startswith("+")) | capture("(?<s>[0-9a-f]{40})").s] | first // ""' <<<"${files}")"
-      if [[ ! "${pin}" == "${ref#ci-pin/}"* ]] || ! pin_only "${pin}" <<<"${files}" ||
+      pin="$(jq -r '[.[] | select(.filename | startswith(".github/workflows/")) | .patch // "" | split("\n")[] | select(startswith("+"))
+        | capture("(?<s>[0-9a-f]{40})").s] | first // ""' <<<"${files}")"
+      # The operator's pin moves the files watch.lock names with it.
+      if [[ ! "${pin}" == "${ref#ci-pin/}"* ]] ||
+        ! { pin_only "${pin}" <<<"${files}" || { [ "${repo}" = secure-sign-pqc-operator ] && watch_only "${pin}" <<<"${files}"; }; } ||
         ! gh_api GET "/repos/${gh_org}/ci/compare/${pin}...main" | jq -e '.status == "ahead" or .status == "identical"' >/dev/null; then
         echo "${repo}: PR ${number} (${ref}) changes more than the pin to a ci main commit: it needs a maintainer"
         continue

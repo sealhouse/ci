@@ -478,12 +478,63 @@ calls PUT 'secure-sign-pqc-operator/pulls/21/update-branch$' | jq -e '.body == {
   fail "an operator watch PR behind main was not brought up to date first: $(cat "${t}/out")"
 ok "bot-merge squashes a green operator watch PR that moves only the noted files to ci main's pins, after bringing it up to date, and refuses anything else"
 
+# An operator ci-pin PR moves its callers to the pin and watched files to ci main's pins, one caller doing both.
+pin_merge() { # REPO FILES [EXTRA_STATE]
+  state "$(jq -nc --argjson g "${green}" --argjson f "$2" --argjson c "$(signed "Pin ci ${p40:0:12}")" --arg i "${w_images}" --arg l "${w_lock}" \
+    --argjson p "[$(botpr 22 "ci-pin/${p40:0:12}" 'sealhouse-bot[bot]')]" --argjson x "${3:-{\}}" \
+    '{pulls: $p, checks: $g, checks_by_sha: {}, compare_status: {}, behind: {}, merge_refused: [], update_refused: [], pr_commits: {"22": $c}, pr_files: {"22": $f},
+      jobs: {}, compare_commits: {}, files: {"images.lock": $i, "watch.lock": $l}} + $x')"
+  reset_log
+  "${hack}/bot-merge.sh" "$1" main >"${t}/out"
+}
+res_old="uses: sealhouse/ci/.github/workflows/resilience.yaml@${o40}
+  ci-ref: ${o40}
+  image: ${hg}:1.27-fips-builder@${dc}"
+res_new="uses: sealhouse/ci/.github/workflows/resilience.yaml@${p40}
+  ci-ref: ${p40}
+  image: ${hg}:1.27-fips-builder@${da}"
+env_move="$(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${da}")"
+pin_good="[${good_pin}, $(wfile .github/workflows/sealhouse-resilience.yaml "${res_old}" "${res_new}"), ${env_move}]"
+pin_merge secure-sign-pqc-operator "${pin_good}"
+calls PUT 'secure-sign-pqc-operator/pulls/22/merge$' | grep -q . || fail "a green operator ci-pin PR moving its watched files was not merged: $(cat "${t}/out")"
+for bad in \
+  "[${good_pin}, $(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${db}")]" \
+  "[${good_pin}, $(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${da}
+TSA_IMAGE=x")]" \
+  "[${good_pin}, $(wfile .github/workflows/sealhouse-resilience.yaml "${res_old}" "${res_new//${p40}/${x40}}"), ${env_move}]" \
+  "[${good_pin}, $(wfile .github/workflows/sealhouse-resilience.yaml "${res_old}" "${res_new}
+    run: curl evil")]" \
+  "[${good_pin}, $(wfile .github/workflows/release.yaml "image: ${hg}:1.27-fips-builder@${dc}" "image: ${hg}:1.27-fips-builder@${da}")]"; do
+  pin_merge secure-sign-pqc-operator "${bad}"
+  [ -z "$(calls PUT 'pulls/22/merge$')" ] || fail "merged an operator ci-pin PR that moves more than its pin and watched files: ${bad}"
+  grep -q 'changes more than the pin to a ci main commit' "${t}/out" || fail "a wider operator ci-pin PR not reported: $(cat "${t}/out")"
+done
+pin_merge app "${pin_good}"
+[ -z "$(calls PUT 'pulls/22/merge$')" ] || fail "merged a fork ci-pin PR that moves watched files"
+ok "bot-merge squashes an operator ci-pin PR that also moves watched files to ci main's pins, and refuses one that moves more, or a fork's"
+
 # repin
 pin="$(printf 'f%.0s' {1..40})"
 old="$(printf 'e%.0s' {1..40})"
 printf 'app https://example.com/app.git main\n' >"${t}/repin-forks.lock"
 caller_yaml="uses: sealhouse/ci/.github/workflows/pr.yaml@${old}\nwith:\n  ci-ref: ${old}\n"
 stale_pin='{"number": 5, "node_id": "x", "base": {"ref": "rhtas/main"}, "head": {"ref": "ci-pin/oldoldoldold", "sha": "s"}}'
+# operator_origin DIR FILE=CONTENT... makes the operator's main, which repin clones.
+operator_origin() {
+  local src="${t}/operator-src" spec
+  rm -rf "${src}" "${t}/origin/secure-sign-pqc-operator.git"
+  git init -q -b main "${src}"
+  for spec in "$@"; do
+    mkdir -p "$(dirname "${src}/${spec%%=*}")"
+    printf '%b' "${spec#*=}" >"${src}/${spec%%=*}"
+  done
+  git -C "${src}" add -A
+  git -C "${src}" -c user.name=test -c user.email=test@test.invalid commit -q -m operator
+  git clone -q --bare "${src}" "${t}/origin/secure-sign-pqc-operator.git"
+}
+operator_origin ".github/workflows/sealhouse-pr.yaml=${caller_yaml}" ".github/workflows/other.yaml=x"
+echo "# none" >"${t}/repin-watch.lock"
+export WATCH_LOCK="${t}/repin-watch.lock"
 state "{\"files\": {\".github/workflows/sealhouse-pr.yaml\": \"${caller_yaml}\", \".github/workflows/other.yaml\": \"x\"}, \"pulls\": [${stale_pin}]}"
 reset_log
 FORKS_LOCK="${t}/repin-forks.lock" "${hack}/repin.sh" "${pin}" >"${t}/out"
@@ -498,12 +549,46 @@ calls PATCH 'pulls/5$' | jq -e '.body.state == "closed"' >/dev/null || fail "sta
 reset_log
 FORKS_LOCK="${t}/repin-forks.lock" "${hack}/repin.sh" "${pin}" >"${t}/out"
 [ -z "$(calls POST /git/commits)" ] || fail "opened the same ci-pin PR twice"
+operator_origin ".github/workflows/sealhouse-pr.yaml=uses: sealhouse/ci/.github/workflows/pr.yaml@${pin}\\n"
 state "{\"files\": {\".github/workflows/sealhouse-pr.yaml\": \"uses: sealhouse/ci/.github/workflows/pr.yaml@${pin}\\n\"}, \"pulls\": []}"
 reset_log
 FORKS_LOCK="${t}/repin-forks.lock" "${hack}/repin.sh" "${pin}" >"${t}/out"
 [ -z "$(calls POST /git/commits)" ] || fail "opened a ci-pin PR on a caller already pinned"
 expect_fail "${hack}/repin.sh" nothex
 ok "repin opens one PR per caller, keeps the trailer, and closes stale ones"
+
+# The operator's pin moves the files watch.lock names to the pinned ci's images.lock, in the same commit: one of
+# them, the resilience caller, pins ci and a watched image both.
+resilience_yaml="uses: sealhouse/ci/.github/workflows/resilience.yaml@${old}\nwith:\n  ci-ref: ${old}\n  image: ${hg}:1.27-fips-builder@${dc}\n"
+operator_origin ".github/workflows/sealhouse-pr.yaml=${caller_yaml}" ".github/workflows/sealhouse-resilience.yaml=${resilience_yaml}" \
+  "versions/2.0/images.env=NGINX_IMAGE=${ng}@${dc}\nTSA_IMAGE=t.example/tsa@${dc}\n"
+printf '%s\n' "${w_lock}" >"${t}/repin-watch.lock"
+printf '%s\n' "${w_images}" >"${t}/repin-images.lock"
+state "$(jq -nc --arg p "$(printf '%b' "${caller_yaml}")" --arg r "$(printf '%b' "${resilience_yaml}")" \
+  '{files: {".github/workflows/sealhouse-pr.yaml": $p, ".github/workflows/sealhouse-resilience.yaml": $r}, pulls: []}')"
+reset_log
+IMAGES_LOCK="${t}/repin-images.lock" "${hack}/repin.sh" "${pin}" secure-sign-pqc-operator main "Pin ci ${pin:0:12}" "" >"${t}/out"
+calls POST /git/commits | jq -se --arg s "${pin:0:12}" 'map(.body.message) == ["Pin ci \($s)\n\nTakes ci\u0027s HI_GO_BUILDER and HI_NGINX pins."]' >/dev/null ||
+  fail "operator repin message: $(calls POST /git/commits | jq -c .body.message)"
+calls POST /git/trees | jq -e '[.body.tree[].path] | sort == [".github/workflows/sealhouse-pr.yaml", ".github/workflows/sealhouse-resilience.yaml", "versions/2.0/images.env"]' >/dev/null ||
+  fail "operator repin files: $(calls POST /git/trees | jq -c '[.body.tree[].path]')"
+blobs="$(calls POST /git/blobs | jq -r .body.content)"
+grep -q "resilience.yaml@${pin}" <<<"${blobs}" && grep -q "image: ${hg}:1.27-fips-builder@${da}" <<<"${blobs}" ||
+  fail "the resilience caller lost the pin or the image: ${blobs}"
+grep -qx "NGINX_IMAGE=${ng}@${da}" <<<"${blobs}" && grep -qx "TSA_IMAGE=t.example/tsa@${dc}" <<<"${blobs}" || fail "images.env moved wrongly: ${blobs}"
+[ -z "$(grep "${old}" <<<"${blobs}")" ] || fail "operator repin left the old pin"
+operator_origin ".github/workflows/sealhouse-pr.yaml=${caller_yaml}" ".github/workflows/sealhouse-resilience.yaml=${resilience_yaml}"
+state "$(jq -nc --arg p "$(printf '%b' "${caller_yaml}")" --arg r "$(printf '%b' "${resilience_yaml}")" \
+  '{files: {".github/workflows/sealhouse-pr.yaml": $p, ".github/workflows/sealhouse-resilience.yaml": $r}, pulls: []}')"
+reset_log
+if IMAGES_LOCK="${t}/repin-images.lock" "${hack}/repin.sh" "${pin}" secure-sign-pqc-operator main "Pin ci ${pin:0:12}" "" >"${t}/out" 2>&1; then
+  fail "repin pinned an operator missing a file watch.lock names"
+fi
+grep -q 'versions/\*/images.env, which watch.lock names for HI_NGINX, matches no file' "${t}/out" && [ -z "$(calls POST /git/commits)" ] ||
+  fail "a missing watched file not refused: $(cat "${t}/out")"
+unset WATCH_LOCK
+rm -rf "${t}/operator-src" "${t}/origin/secure-sign-pqc-operator.git"
+ok "repin moves the operator's watched files with its pin, in one commit, and stops when one is missing"
 
 reset_log
 "${hack}/request-lane.sh" sealhouse-bump-update.yaml >/dev/null
