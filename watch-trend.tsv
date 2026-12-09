@@ -1,4 +1,12 @@
 date	pin	policy	state	pinned	pinned_built	latest	latest_built	take	problem
+2026-12-09T10:15:37Z	HI_GO_BUILDER	follow	stale	1.27.4	2026-12-02T02:32:04Z	1.27.5	2026-12-09T05:31:06Z	registry.access.redhat.com/hi/go:1.27-fips-builder@sha256:80546248b8b4d830b565cf7b06c0f6be5d90e75092c9ac2eae74f142ce992be7	HI_GO_BUILDER: registry.access.redhat.com/hi/go:1.27-fips-builder has 1.27.5, the pin 1.27.4; HI_GO_BUILDER: the pin is 7 days behind registry.access.redhat.com/hi/go:1.27-fips-builder; HI_GO_BUILDER: pin HI_GO_BUILDER=registry.access.redhat.com/hi/go:1.27-fips-builder@sha256:80546248b8b4d830b565cf7b06c0f6be5d90e75092c9ac2eae74f142ce992be7 (secure-sign-pqc-operator:.github/workflows/sealhouse-resilience.yaml moves with GO in tools.lock)
+2026-12-09T10:15:37Z	HI_CORE_RUNTIME	follow	ok	2.43	2026-12-07T21:08:52Z	2.43	2026-12-07T21:08:52Z		
+2026-12-09T10:15:37Z	HI_NGINX	follow	ok	1.30.8	2026-12-07T22:51:20Z	1.30.8	2026-12-07T22:51:20Z		
+2026-12-09T10:15:37Z	OPM	release	ok	v1.74.0		v1.74.0			
+2026-12-09T10:15:37Z	KIND_NODE	none	unwatched						
+2026-12-09T10:15:37Z	REGISTRY	none	unwatched						
+2026-12-09T10:15:37Z	MICROSHIFT	minor	ok	5.0		5.0			
+2026-12-09T10:15:37Z	Go	go	ok	1.27.4		1.27.4			
 2026-12-08T10:15:40Z	HI_GO_BUILDER	follow	ok	1.27.4	2026-12-02T02:32:04Z	1.27.4	2026-12-08T01:11:55Z		
 2026-12-08T10:15:40Z	HI_CORE_RUNTIME	follow	stale	2.43	2026-11-28T07:44:35Z	2.43	2026-12-07T21:08:52Z	registry.access.redhat.com/hi/core-runtime:latest@sha256:9886d01388bed8403de717dceeb1deedcbab60f736c5f2547949231036284f60	HI_CORE_RUNTIME: the pin is 9 days behind registry.access.redhat.com/hi/core-runtime:latest; HI_CORE_RUNTIME: pin HI_CORE_RUNTIME=registry.access.redhat.com/hi/core-runtime:latest@sha256:9886d01388bed8403de717dceeb1deedcbab60f736c5f2547949231036284f60
 2026-12-08T10:15:40Z	HI_NGINX	follow	stale	1.30.8	2026-11-27T19:34:36Z	1.30.8	2026-12-07T22:51:20Z	registry.access.redhat.com/hi/nginx:latest@sha256:131a3c0445cc2c02bddb70d4219e255c8cf2967ef3265a3db56249f3a361eb33	HI_NGINX: the pin is 10 days behind registry.access.redhat.com/hi/nginx:latest; HI_NGINX: pin HI_NGINX=registry.access.redhat.com/hi/nginx:latest@sha256:131a3c0445cc2c02bddb70d4219e255c8cf2967ef3265a3db56249f3a361eb33 (secure-sign-pqc-operator:versions/*/images.env)
