@@ -193,6 +193,10 @@ split_with "${test_steps}"
 grep -qx '      - name: Checks and e2e' "${hack}/../.github/workflows/pr.yaml" || fail "the PR lane's Checks and e2e step, which replace_retry names, has gone"
 ok "bump-update tries a PR that failed only at Replaces again once main has merged a replaces PR, and no other failed PR"
 
+sed -n '/^  hand-off:/,/^    runs-on:/p' "${hack}/../.github/workflows/pr.yaml" | grep -qF "!cancelled() && needs.pr.result == 'success' &&" ||
+  fail "the hand-off is skipped whenever a caller runs no e2e, without its own status check on pr"
+ok "the PR lane hands off a green PR whether or not its caller runs e2e"
+
 update_with "{\"sha1\": ${green}, \"sha2\": ${green}}" '{"ci-pin/bbb": 1}'
 calls PUT 'pulls/2/update-branch$' | grep -q . || fail "a current green PR blocked the next"
 update_with "{\"sha1\": ${green}, \"sha2\": ${green}}" '{}'
