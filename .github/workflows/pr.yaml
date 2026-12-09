@@ -205,8 +205,9 @@ jobs:
   # Its own job, so the dispatch key never shares a runner with the PR's code.
   hand-off:
     needs: pr
+    # A skipped e2e would skip this too without a status check; pr has already required e2e when the caller runs it.
     if: >-
-      github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'rhtas/sync' ||
+      !cancelled() && needs.pr.result == 'success' && github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'rhtas/sync' ||
       startsWith(github.event.pull_request.head.ref, 'ci-pin/') || startsWith(github.event.pull_request.head.ref, 'replaces/') ||
       startsWith(github.event.pull_request.head.ref, 'vulns/') || startsWith(github.event.pull_request.head.ref, 'bump/') ||
       startsWith(github.event.pull_request.head.ref, 'watch/'))
