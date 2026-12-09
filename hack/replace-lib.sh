@@ -104,11 +104,12 @@ drop_state() {
   esac
 }
 
-# removable prints the inventory lines upstream has released the fix for, but for those already promoted.
+# removable prints the inventory lines upstream has released the fix for, but for those already promoted and the
+# fork's own carries, which stay until a maintainer removes them.
 removable() {
   local module fork_module version drop reason fork slug st released
   while read -r module fork_module version drop reason; do
-    [[ "${drop}" != promote=* ]] || continue
+    [[ "${drop}" != promote=* ]] && [[ "${drop}" != carry=* ]] || continue
     fork="${sealhouse}/$(cut -d/ -f3 <<<"${fork_module}")"
     [ -d "${fork}" ] || { echo "${module}: no fork clone at ${fork}" >&2; continue; }
     slug="$(git -C "${fork}" remote get-url upstream | sed -E 's#/$##; s#\.git$##' | awk -F'[/:]' '{ print $(NF - 1) "/" $NF }')"

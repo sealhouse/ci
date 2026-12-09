@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # replace-promote.sh takes every consumer of a replaces.lock line a maintainer set to promote=vX.Y.Z to that
 # upstream release, through a PR that drops the replace, then deletes the line once no consumer replaces the module.
-# replace-promote.sh --check [FILE] checks that each promote=vX.Y.Z is an upstream release tag.
+# replace-promote.sh --check [FILE] checks that each promote=vX.Y.Z is an upstream release tag, and each carry=N a merged
+# PR on the line's fork.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,6 +18,18 @@ base_url="${SEALHOUSE_GIT_BASE:-https://github.com/${gh_org}}"
 
 # promotions [FILE] prints "<module> <fork module> <release>" for each promote= line.
 promotions() { replaces_inventory "$@" | awk '$4 ~ /^promote=/ { print $1, $2, substr($4, 9) }'; }
+
+# carries [FILE] prints "<module> <fork module> <PR>" for each carry= line.
+carries() { replaces_inventory "$@" | awk '$4 ~ /^carry=/ { print $1, $2, substr($4, 7) }'; }
+
+# fork_pr FORK_MODULE PR fails unless PR is merged on the line's fork.
+fork_pr() {
+  local fork state
+  fork="$(cut -d/ -f3 <<<"$1")"
+  grep -q "^${fork} " "${forks}" || { echo "$1: ${fork} is not in forks.lock" >&2; return 1; }
+  state="$(upstream_pr "${gh_org}/${fork}" "$2" | jq -r .state)" || return 1
+  [ "${state}" = merged ] || { echo "$1: carry=$2, but ${fork}'s PR $2 is ${state}" >&2; return 1; }
+}
 
 # upstream_tag FORK_MODULE RELEASE fails unless the fork holds RELEASE's tag, which the sync mirrors from upstream.
 upstream_tag() {
@@ -36,10 +49,10 @@ consumers() {
   echo "secure-sign-pqc-operator main"
 }
 
-# pins_know_promote fails unless every consumer's PR lane pins a ci that reads promote= lines: an older one refuses
-# the line, and with it every PR on that consumer.
-pins_know_promote() {
-  local repo base dir pin bad=0
+# pins_know KIND fails unless every consumer's PR lane pins a ci that reads KIND lines, promote= or carry=: an older
+# one refuses the line, and with it every PR on that consumer.
+pins_know() {
+  local kind="$1" repo base dir pin bad=0
   dir="$(mktemp -d)"
   while read -r repo base; do
     git clone -q --depth 1 --filter=blob:none --no-checkout -b "${base}" "${base_url}/${repo}.git" "${dir}/${repo}" ||
@@ -49,8 +62,8 @@ pins_know_promote() {
     if [ -z "${pin}" ]; then
       echo "${repo}: no ci pin in its ${base}'s .github/workflows/sealhouse-pr.yaml" >&2
       bad=1
-    elif ! git -C "${root}" show "${pin}:hack/lib.sh" 2>/dev/null | grep -q 'promote='; then
-      echo "${repo}: its ${base} pins ci ${pin:0:12}, which refuses promote= lines; merge its ci-pin PR first" >&2
+    elif ! git -C "${root}" show "${pin}:hack/lib.sh" 2>/dev/null | grep -qF "${kind}"; then
+      echo "${repo}: its ${base} pins ci ${pin:0:12}, which refuses ${kind} lines; merge its ci-pin PR first" >&2
       bad=1
     fi
   done < <(consumers)
@@ -60,10 +73,14 @@ pins_know_promote() {
 
 if [ "${1:-}" = --check ]; then
   bad=0
-  [ -z "$(promotions "${@:2}")" ] || pins_know_promote || bad=1
+  [ -z "$(promotions "${@:2}")" ] || pins_know promote= || bad=1
+  [ -z "$(carries "${@:2}")" ] || pins_know carry= || bad=1
   while read -r module fork_module release; do
     upstream_tag "${fork_module}" "${release}" || bad=1
   done < <(promotions "${@:2}")
+  while read -r module fork_module pr; do
+    fork_pr "${fork_module}" "${pr}" || bad=1
+  done < <(carries "${@:2}")
   exit "${bad}"
 fi
 

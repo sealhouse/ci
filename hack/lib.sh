@@ -50,7 +50,7 @@ replaces_inventory() {
   while read -r module fork version drop reason; do
     [ -n "${module}" ] || continue
     if [ -z "${reason}" ] || [[ "${version}" != v*-rhtas.* ]] || [[ "${fork}" != github.com/sealhouse/* ]] ||
-      [[ ! "${drop}" =~ ^(upstream\>=v[0-9]|upstream-pr=[0-9]+$|promote=v[0-9]+\.[0-9]+\.[0-9]+$) ]]; then
+      [[ ! "${drop}" =~ ^(upstream\>=v[0-9]|upstream-pr=[0-9]+$|carry=[0-9]+$|promote=v[0-9]+\.[0-9]+\.[0-9]+$) ]]; then
       echo "replaces.lock: bad line: ${module} ${fork} ${version} ${drop} ${reason}" >&2
       return 1
     fi

@@ -485,6 +485,7 @@ function replaces() {
   const drop = (r) => {
     const c = r.condition;
     if (c.kind === "promote") return `promoted to upstream ${c.want}`;
+    if (c.kind === "carry") return el("span", {}, "a maintainer removes it; fork carry ", link(c.url, `#${c.number}`));
     if (c.kind !== "pr") return `upstream ≥ ${c.want || r.drop.replace(/^upstream>=/, "")}`;
     return el("span", {}, "upstream releases ", c.url ? link(c.url, `#${c.number}`) : `#${c.number}`, ` (${c.state})`);
   };
@@ -499,7 +500,7 @@ function replaces() {
   };
   table($("replaces"), ["Module", "Fork release", "Reason", "Drops when", "Released upstream", "Forks with it"], reps.map((r) =>
     [r.module, link(`${ORG}/${r.fork_module.split("/")[2]}/tags`, r.version), r.reason, drop(r),
-      r.condition.kind === "promote" ? "consumers are moving to it" : r.condition.released ? `${r.condition.released}, set promote=${r.condition.released}` :
+      r.condition.kind === "promote" ? "consumers are moving to it" : r.condition.kind === "carry" ? "not upstream" : r.condition.released ? `${r.condition.released}, set promote=${r.condition.released}` :
         r.condition.state === "unknown" ? "lookup failed" : "not yet", counts(r)]), [], [2, 5]);
   const open = rollup.open_prs.filter((p) => p.kind === "replaces");
   $("replaces").append(el("p", { class: "small" }, open.length ? `${open.length} replaces pull request${open.length === 1 ? "" : "s"} open: ` : "No replaces pull request is open.",

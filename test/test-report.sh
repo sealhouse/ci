@@ -128,10 +128,11 @@ printf '# <fork> <upstream PR> <carried head> [remove | replaced-by <PR>]\nsigst
   "$(printf '7%.0s' {1..40})" "$(printf '8%.0s' {1..40})" "$(printf '9%.0s' {1..40})" >"${ci_dir}/carries.lock"
 # replaces.lock: sigstore-go waits for upstream's #507, which U3 merged; lib2 for a v9.0.0 upstream has not released.
 # lib3 is promoted to upstream v2.0.0, which needs no lookup.
-printf '# <module> <fork module> <fork version> <drop when> <reason>\n%s\n%s\n%s\n' \
+printf '# <module> <fork module> <fork version> <drop when> <reason>\n%s\n%s\n%s\n%s\n' \
   'github.com/sigstore/sigstore-go github.com/sealhouse/sigstore-go v1.4.1-rhtas.1 upstream-pr=507 ML-DSA tokens' \
   'github.com/x/lib2 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 upstream>=v9.0.0 GO-2026-0007 in lib2' \
-  'github.com/x/lib3 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 promote=v2.0.0 lib3 fix' >"${ci_dir}/replaces.lock"
+  'github.com/x/lib3 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 promote=v2.0.0 lib3 fix' \
+  'github.com/x/lib4 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 carry=56 the fork'"'"'s own change' >"${ci_dir}/replaces.lock"
 git -C "${ci_dir}" add carries.lock replaces.lock
 commit "${ci_dir}" "$(at '-30 days')" "ci" >/dev/null
 git -C "${ci_dir}" switch -q -c soak-trend
@@ -273,9 +274,11 @@ jq -e '.snapshot.replaces == [
     reason: "GO-2026-0007 in lib2", condition: {kind: "version", want: "v9.0.0", released: null},
     consumers: [{repo: "timestamp-authority", state: "missing", files: [{path: "go.mod", replaced: null, state: "missing"}]}]},
   {module: "github.com/x/lib3", fork_module: "github.com/sealhouse/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "promote=v2.0.0",
-    reason: "lib3 fix", condition: {kind: "promote", want: "v2.0.0", released: null}, consumers: []}]' "${r}" >/dev/null ||
+    reason: "lib3 fix", condition: {kind: "promote", want: "v2.0.0", released: null}, consumers: []},
+  {module: "github.com/x/lib4", fork_module: "github.com/sealhouse/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "carry=56",
+    reason: "the fork'"'"'s own change", condition: {kind: "carry", number: 56, url: "https://github.com/sealhouse/timestamp-authority/pull/56", released: null}, consumers: []}]' "${r}" >/dev/null ||
   fail "replaces: $(jq -c .snapshot.replaces "${r}")"
-ok "the snapshot has each replaces.lock line: how far upstream is with its drop condition, and which forks have its replace"
+ok "the snapshot has each replaces.lock line: how far upstream is with its drop condition, a carry never, and which forks have its replace"
 
 REPORT_RUN_ID=78 REPORT_NOW=2026-03-12T01:00:00Z "${hack}/report-collect.sh" "${day}" "${out}/again.json"
 cmp <(jq -S 'del(.run, .snapshot)' "${r}") <(jq -S 'del(.run, .snapshot)' "${out}/again.json") || fail "a rerun differs"
@@ -361,7 +364,7 @@ jq -e '[.incidents[] | [.workflow, .step, .to, .removed]] == [["sealhouse-nightl
 ok "an unrecovered failure ends as job removed at the first green run without its job, but stays open when the job was only skipped, even as a matrix job listed without its versions"
 jq -e '.vulns == [{date: "2026-03-10", fix: 2, baking: 1, nofix: 1, repos: 2}] and (.nightly[0].jobs == {"kind (1.33)": "success", soak: "skipped", vulns: "success"})
   and (.behind | length == 2) and .alpha == "op.v0.1.0-alpha.2" and ([.carries[] | "\(.repo) \(.commits | length)"] == ["sigstore-go 3", "timestamp-authority 1"])
-  and ([.replaces[] | "\(.module) \(.condition.released)"] == ["github.com/sigstore/sigstore-go v1.5.0", "github.com/x/lib2 null", "github.com/x/lib3 null"])' "${ru}" >/dev/null ||
+  and ([.replaces[] | "\(.module) \(.condition.released)"] == ["github.com/sigstore/sigstore-go v1.5.0", "github.com/x/lib2 null", "github.com/x/lib3 null", "github.com/x/lib4 null"])' "${ru}" >/dev/null ||
   fail "series: $(jq -c '[.vulns, .nightly, .behind, .carries, .replaces]' "${ru}")"
 ok "the vulnerability series, with a fix due that night fixable, a later one baking and one recorded before due counted fixable; the nightly and waiting-commit series, and the latest carries and replaces"
 jq '.vulns = [.vulns[0] | .date = "2026-03-10T01:00:00Z" | .repo = "early" | .osv = "GO-2026-0009" | .fixed = "v2" | .due = "2026-03-01"]

@@ -283,6 +283,8 @@ while read -r module fork_module version drop reason; do
   read -r _ url _ <<<"$(awk -v f="${f}" '$1 == f' "${forks_lock}")"
   if [[ "${drop}" == promote=* ]]; then
     cond="$(jq -nc --arg w "${drop#promote=}" '{kind: "promote", want: $w, released: null}')"
+  elif [[ "${drop}" == carry=* ]]; then
+    cond="$(jq -nc --arg n "${drop#carry=}" --arg u "https://github.com/${gh_org}/${f}/pull/${drop#carry=}" '{kind: "carry", number: ($n | tonumber), url: $u, released: null}')"
   elif [ -n "${url}" ]; then
     url="${url%/}"
     cond="$(drop_state "${work}/${f}" "$(fork_subdir "${fork_module}")" "${drop}" "$(awk -F'[/:]' '{ print $(NF - 1) "/" $NF }' <<<"${url%.git}")")"
