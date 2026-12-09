@@ -847,8 +847,10 @@ git -C "${foo}" tag v1.3.0; git -C "${foo}" push -q "${t}/origin/foo.git" v1.3.0
 printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 upstream>=v1.3.0 CVE-2026-1" >"${SEALHOUSE_REPLACES}"
 [ "$(removable)" = "github.com/example-sh/foo: upstream released v1.3.0, which meets upstream>=v1.3.0 (CVE-2026-1); set its drop to promote=v1.3.0 to move its consumers to it" ] ||
   fail "upstream>=: $(removable) $(cat "${t}/err")"
+printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 carry=7 the fork's own change" >"${SEALHOUSE_REPLACES}"
+[ -z "$(removable)" ] || fail "a carry line was removable: $(removable)"
 state '{"upstream_pulls": {}}'
-ok "release-library --removable waits for upstream to release the PR, or the version"
+ok "release-library --removable waits for upstream to release the PR, or the version, and never lists a carry"
 
 # Consumers.
 printf 'example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 upstream>=v1.3.0 CVE-2026-1\n' >"${SEALHOUSE_REPLACES}"
@@ -922,6 +924,21 @@ pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}"
 printf '%s\n' "${promote_line/v1.3.0/v9.9.9}" >"${t}/bad.lock"
 expect_fail "${hack}/replace-promote.sh" --check "${t}/bad.lock"
 grep -q 'promote=v9.9.9, but foo has no upstream tag v9.9.9' "${t}/out" || fail "unexpected --check error: $(cat "${t}/out")"
+# carry=N needs N merged on the line's fork, and every lane on a ci that reads carry= lines.
+carry_line="example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 carry=56 the fork's own change"
+printf '%s\n' "${carry_line}" >"${t}/carry.lock"
+state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
+"${hack}/replace-promote.sh" --check "${t}/carry.lock" >"${t}/out" 2>&1 || fail "--check refused a merged fork PR: $(cat "${t}/out")"
+state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": false, "merge_commit_sha": null, "state": "open"}}}'
+expect_fail "${hack}/replace-promote.sh" --check "${t}/carry.lock"
+grep -q "carry=56, but foo's PR 56 is open" "${t}/out" || fail "an open fork PR not refused: $(cat "${t}/out")"
+state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
+carry_pin="$(git -C "${root}" log --reverse --format=%H -G'carry=' -- hack/lib.sh | sed -n 1p)^"
+pin_lane "${op}" secure-sign-pqc-operator main "$(git -C "${root}" rev-parse "${carry_pin}")"
+expect_fail "${hack}/replace-promote.sh" --check "${t}/carry.lock"
+grep -q "secure-sign-pqc-operator: its main pins ci .*, which refuses carry= lines" "${t}/out" || fail "a consumer pinning a ci without carry= was not refused: $(cat "${t}/out")"
+pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}"
+state '{"upstream_pulls": {}}'
 promote_ref=replaces/promote-example.com-lib-v1.3.0
 state "{\"pulls\": [], \"files\": {\"replaces.lock\": \"# inventory\\n${promote_line}\\n\"}}"
 reset_log

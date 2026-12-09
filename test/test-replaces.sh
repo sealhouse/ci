@@ -75,11 +75,13 @@ echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 upstream-pr=507 li
 [ "$(inventory)" = "$(cat "${inv}")" ] || fail "upstream-pr=N was refused"
 echo 'example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 promote=v1.1.0 lib#507' >"${inv}"
 [ "$(inventory)" = "$(cat "${inv}")" ] || fail "promote=vX.Y.Z was refused"
-for bad in 'upstream>=v1.0.1' 'upstream-pr=507' 'upstream-pr=x lib#507' 'upstream<=v1.0.1 GO-2026-0001' 'promote=v1.1 lib#507' 'promote=1.1.0 lib#507'; do
+echo "example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 carry=56 the fork's own change" >"${inv}"
+[ "$(inventory)" = "$(cat "${inv}")" ] || fail "carry=N was refused"
+for bad in 'upstream>=v1.0.1' 'upstream-pr=507' 'carry=56' 'carry=x fork change' 'carry= fork change' 'upstream-pr=x lib#507' 'upstream<=v1.0.1 GO-2026-0001' 'promote=v1.1 lib#507' 'promote=1.1.0 lib#507'; do
   echo "example.com/lib github.com/sealhouse/lib v1.0.1-rhtas.1 ${bad}" >"${inv}"
   if inventory 2>/dev/null; then fail "accepted ${bad}"; fi
 done
-echo "ok: a replaces.lock reason is the rest of the line, the drop is upstream>=vX.Y.Z, upstream-pr=N or promote=vX.Y.Z, and other lines are refused"
+echo "ok: a replaces.lock reason is the rest of the line, the drop is upstream>=vX.Y.Z, upstream-pr=N, carry=N or promote=vX.Y.Z, and other lines are refused"
 
 # 1. lib's fork release: replaced in both modules, check passes, a second
 # apply changes nothing.
