@@ -2,3 +2,4 @@
 # carry=N names the fork's own merged PR N, which upstream lacks; the line stays until a maintainer removes or promotes it.
 # promote=vX.Y.Z, set by a maintainer, takes every consumer to that upstream release and then deletes the line.
 # github.com/x/y github.com/sealhouse/y v1.2.4-rhtas.1 upstream>=v1.2.5 CVE-2026-1 in y's parser
+github.com/sigstore/fulcio github.com/sealhouse/fulcio v1.10.3-rhtas.1 carry=56 In-cluster issuer for Rekor's identity entries
