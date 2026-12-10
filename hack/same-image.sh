@@ -16,4 +16,4 @@ for c in base commit; do
 done
 old="$(ci_pin "${work}/base.yaml" merge.yaml)"
 new="$(ci_pin "${work}/commit.yaml" merge.yaml)"
-[ "${old}" = "${new}" ] || git -C "${ci_root}" diff --quiet "${old}" "${new}" -- images.lock hack/build-image.sh hack/lib.sh
+[ "${old}" = "${new}" ] || git -C "${ci_root}" diff --quiet "${old}" "${new}" -- images.lock hack/build-image.sh hack/lib.sh hack/org.sh

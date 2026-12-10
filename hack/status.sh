@@ -3,7 +3,9 @@
 # with your gh login.
 set -euo pipefail
 
-org="${SEALHOUSE_ORG:-sealhouse}"
+# shellcheck source=hack/org.sh
+source "$(dirname "$0")/org.sh"
+org="${gh_org}"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 

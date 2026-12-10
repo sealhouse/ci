@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-sync-each.sh: sync-each.sh runs every fork and names each failure with its error.
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }

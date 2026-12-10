@@ -2,6 +2,7 @@
 # test-repin-paths.sh: a script repin ignores must stay out of reach of the callers' lanes.
 # The operator's lanes reach ci through CI_DIR; their scripts are listed here by hand.
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ci_root}"

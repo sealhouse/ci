@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-fork-sync.sh
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 sync="${ci_root}/hack/fork-sync.sh"

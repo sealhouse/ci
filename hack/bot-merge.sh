@@ -36,8 +36,8 @@ fi
 
 # pin_only PIN reads a PR's files and passes when each one only moves sealhouse-*.yaml pins to PIN.
 pin_only() {
-  jq -e --arg p "$1" '
-    def pins: sub("(?<a>sealhouse/ci/\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN");
+  jq -e --arg p "$1" --arg ci "${ci_org}/ci/" '
+    def pins: sub("(?<a>" + $ci + "\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN");
     def moves_pins:
       ((.patch // "") | split("\n") | map(select(test("^[-+]")))) as $l |
       ($l | map(select(startswith("-")) | .[1:])) as $old | ($l | map(select(startswith("+")) | .[1:])) as $new |
@@ -76,14 +76,14 @@ watch_only() {
       jq -Rsc --arg n "${name}" --arg p "${policy}" --arg r "${ref%@*}" --arg d "${ref##*@}" \
         '{name: $n, policy: $p, image: ($r | sub(":[^:/]*$"; "")), digest: $d, targets: (split("\n") | map(select(. != "")))}'
   done < <(grep -vE '^(#|[[:space:]]*$)' <<<"${lock}") | jq -sc .)"
-  jq -e --arg repo "${repo}" --arg cipin "${cipin}" --argjson pins "${pins}" '
+  jq -e --arg repo "${repo}" --arg ci "${ci_org}/ci/" --arg cipin "${cipin}" --argjson pins "${pins}" '
     def esc: gsub("(?<c>[][.\\\\+*?(){}|^$])"; "\\\(.c)");
     def ref($p): esc as $i | $p | if .policy == "release" then $i + "(?<t>:v?[0-9]+\\.[0-9]+\\.[0-9]+)?" else $i + "(?<t>:[^@\\s\"'"'"']+)?" end;
     def norm: reduce ($pins[] | select(.policy != "minor")) as $p (.;
         gsub(($p.image | ref($p)) + "@sha256:[0-9a-f]{64}"; "\($p.image)\(if .t == null then "" elif $p.policy == "release" then ":V" else .t end)@D"))
       | sub("^GO=[0-9]+\\.[0-9]+\\.[0-9]+ [0-9a-f]{64}$"; "GO=")
       | if $cipin == "" then . else
-          gsub("(?<a>sealhouse/ci/\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN") end;
+          gsub("(?<a>" + $ci + "\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN") end;
     def caller($f): $cipin != "" and ($f | test("^\\.github/workflows/sealhouse-[a-z-]+\\.yaml$"));
     def lines($c): (.patch // "") | split("\n") | map(select(startswith($c)) | .[1:]);
     def target($f): any($pins[].targets[]; . as $t | startswith($repo + ":") and
@@ -101,7 +101,7 @@ watch_only() {
         | map(norm)) and
       ($repo == "ci" or all(lines("+")[]; . as $l | all($pins[] | select(.policy != "minor"); . as $p |
         [$l | scan(($p.image | esc) + "(?::[^@\\s\"'"'"']+)?@(sha256:[0-9a-f]{64})")[0]] | all(. == $p.digest)))) and
-      ($cipin == "" or all(lines("+")[]; [scan("sealhouse/ci/\\.github/workflows/[a-z-]+\\.yaml@([0-9a-f]{40})"), scan("^ *ci-ref: ([0-9a-f]{40})")]
+      ($cipin == "" or all(lines("+")[]; [scan($ci + "\\.github/workflows/[a-z-]+\\.yaml@([0-9a-f]{40})"), scan("^ *ci-ref: ([0-9a-f]{40})")]
         | all(.[]; .[0] == $cipin))))' <<<"${files}" >/dev/null
 }
 

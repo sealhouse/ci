@@ -39,7 +39,7 @@ while read -r gomod; do
     fi
     want="$(awk -v m="${old}" '$1 == m { print $2 "@" $3 }' "${inventory}")"
     [ -z "${old_version}" ] && [ -n "${want}" ] && [ "${new}@${new_version}" = "${want}" ] && continue
-    if [[ "${new}" == github.com/sealhouse/* ]] || [ -n "${want}" ]; then
+    if [[ "${new}" == "github.com/${gh_org}/"* ]] || [ -n "${want}" ]; then
       go mod edit -dropreplace="${old}${old_version:+@${old_version}}" "${dir}/go.mod"
     fi
   done < <(go mod edit -json "${dir}/go.mod" |

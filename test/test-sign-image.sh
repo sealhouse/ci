@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-sign-image.sh: sign-image.sh and verify-image.sh, with a cosign that records its calls.
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 t="$(mktemp -d)"
@@ -66,3 +67,16 @@ ok "an image without that signature fails, naming the fork and commit"
 "${ci_root}/hack/verify-image.sh" "localhost:5001/sealhouse/tsa@${d}" sealhouse/timestamp-authority "${c}" || fail "local verify"
 [ ! -s "${COSIGN_LOG}" ] || fail "a local image was verified"
 ok "a local image is not verified"
+
+: >"${COSIGN_LOG}"
+GITHUB_REPOSITORY_OWNER=elsewhere SEALHOUSE_ORG=elsewhere \
+  "${ci_root}/hack/verify-image.sh" "ghcr.io/elsewhere/tsa@${d}" elsewhere/timestamp-authority "${c}" || fail "verify elsewhere"
+[ "$(cat "${COSIGN_LOG}")" = "$(verify "ghcr.io/elsewhere/tsa@${d}" elsewhere/timestamp-authority "${c}")" ] ||
+  fail "the running org moved the trusted identity: $(cat "${COSIGN_LOG}")"
+ok "the trusted signer is ci_org's merge workflow, whichever org runs the check"
+
+org() { (unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG; for v in "$@"; do export "${v?}"; done; source "${ci_root}/hack/org.sh"; echo "${ci_org} ${gh_org}"); }
+[ "$(org)" = "sealhouse sealhouse" ] || fail "default: $(org)"
+[ "$(org GITHUB_REPOSITORY_OWNER=runner)" = "sealhouse runner" ] || fail "owner: $(org GITHUB_REPOSITORY_OWNER=runner)"
+[ "$(org GITHUB_REPOSITORY_OWNER=runner SEALHOUSE_ORG=set)" = "sealhouse set" ] || fail "override: $(org GITHUB_REPOSITORY_OWNER=runner SEALHOUSE_ORG=set)"
+ok "gh_org is SEALHOUSE_ORG, else the workflow's owner, else ci_org; ci_org stays fixed"
