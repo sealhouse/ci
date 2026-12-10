@@ -25,3 +25,4 @@ date	commit	csv	goroutines	heap_mib	sys_mib	kills	result
 2026-12-07T10:15:00Z	7affd8790387	secure-sign-pqc-operator.v0.1.0-alpha.65	171	10.6	30.1	12	pass
 2026-12-08T10:10:58Z	b7b6babd28ec	secure-sign-pqc-operator.v0.1.0-alpha.75	171	10.8	30.1	15	pass
 2026-12-09T10:11:02Z	625a551658a6	secure-sign-pqc-operator.v0.1.0-alpha.78	170	12.1	30.1	15	pass
+2026-12-10T10:12:36Z	2b918a1bce59	secure-sign-pqc-operator.v0.1.0-alpha.91	170	13.1	34.1	13	pass
