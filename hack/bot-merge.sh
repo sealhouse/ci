@@ -37,11 +37,11 @@ fi
 # pin_only PIN reads a PR's files and passes when each one only moves sealhouse-*.yaml pins to PIN.
 pin_only() {
   jq -e --arg p "$1" --arg ci "${ci_org}/ci/" '
-    def pins: sub("(?<a>" + $ci + "\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN");
+    def pins: sub("[A-Za-z0-9-]+/ci/(?<a>\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "CI/\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN");
     def moves_pins:
       ((.patch // "") | split("\n") | map(select(test("^[-+]")))) as $l |
       ($l | map(select(startswith("-")) | .[1:])) as $old | ($l | map(select(startswith("+")) | .[1:])) as $new |
-      ($new | length) > 0 and ($old | map(pins)) == ($new | map(pins)) and all($new[]; (pins != .) and contains($p));
+      ($new | length) > 0 and ($old | map(pins)) == ($new | map(pins)) and all($new[]; (pins != .) and contains($p) and ((test("/ci/\\.github/") | not) or contains($ci + ".github/")));
     length > 0 and all(.[];
       (.filename | test("^\\.github/workflows/sealhouse-[a-z-]+\\.yaml$")) and .status == "modified" and moves_pins)' >/dev/null
 }
@@ -83,7 +83,7 @@ watch_only() {
         gsub(($p.image | ref($p)) + "@sha256:[0-9a-f]{64}"; "\($p.image)\(if .t == null then "" elif $p.policy == "release" then ":V" else .t end)@D"))
       | sub("^GO=[0-9]+\\.[0-9]+\\.[0-9]+ [0-9a-f]{64}$"; "GO=")
       | if $cipin == "" then . else
-          gsub("(?<a>" + $ci + "\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN") end;
+          gsub("[A-Za-z0-9-]+/ci/(?<a>\\.github/workflows/[a-z-]+\\.yaml@)[0-9a-f]{40}"; "CI/\(.a)PIN") | sub("^(?<a> *ci-ref: )[0-9a-f]{40}"; "\(.a)PIN") end;
     def caller($f): $cipin != "" and ($f | test("^\\.github/workflows/sealhouse-[a-z-]+\\.yaml$"));
     def lines($c): (.patch // "") | split("\n") | map(select(startswith($c)) | .[1:]);
     def target($f): any($pins[].targets[]; . as $t | startswith($repo + ":") and
@@ -101,8 +101,8 @@ watch_only() {
         | map(norm)) and
       ($repo == "ci" or all(lines("+")[]; . as $l | all($pins[] | select(.policy != "minor"); . as $p |
         [$l | scan(($p.image | esc) + "(?::[^@\\s\"'"'"']+)?@(sha256:[0-9a-f]{64})")[0]] | all(. == $p.digest)))) and
-      ($cipin == "" or all(lines("+")[]; [scan($ci + "\\.github/workflows/[a-z-]+\\.yaml@([0-9a-f]{40})"), scan("^ *ci-ref: ([0-9a-f]{40})")]
-        | all(.[]; .[0] == $cipin))))' <<<"${files}" >/dev/null
+      ($cipin == "" or all(lines("+")[]; ((test("/ci/\\.github/") | not) or contains($ci + ".github/")) and
+        ([scan($ci + "\\.github/workflows/[a-z-]+\\.yaml@([0-9a-f]{40})"), scan("^ *ci-ref: ([0-9a-f]{40})")] | all(.[]; .[0] == $cipin)))))' <<<"${files}" >/dev/null
 }
 
 waiting="" stale=""
