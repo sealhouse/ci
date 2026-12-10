@@ -58,7 +58,7 @@ pins_know() {
     git clone -q --depth 1 --filter=blob:none --no-checkout -b "${base}" "${base_url}/${repo}.git" "${dir}/${repo}" ||
       { echo "${repo}: cannot clone its ${base}" >&2; bad=1; continue; }
     pin="$(git -C "${dir}/${repo}" show HEAD:.github/workflows/sealhouse-pr.yaml 2>/dev/null |
-      sed -nE "s#.*${ci_org}/ci/\\.github/workflows/pr\\.yaml@([0-9a-f]{40}).*#\\1#p" | head -1)"
+      sed -nE "s#.*[A-Za-z0-9-]+/ci/\\.github/workflows/pr\\.yaml@([0-9a-f]{40}).*#\\1#p" | head -1)"
     if [ -z "${pin}" ]; then
       echo "${repo}: no ci pin in its ${base}'s .github/workflows/sealhouse-pr.yaml" >&2
       bad=1

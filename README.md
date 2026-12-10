@@ -1,6 +1,6 @@
-# sealhouse ci
+# securesign-pqc ci
 
-Reusable workflows and scripts for the sealhouse lanes: the forks of the sigstore projects, the SecureSignPQC operator and its catalog.
+Reusable workflows and scripts for the securesign-pqc lanes: the forks of the sigstore projects, the SecureSignPQC operator and its catalog.
 
 ## How the workflows connect
 

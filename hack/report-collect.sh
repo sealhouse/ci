@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # report-collect.sh DATE OUT writes OUT, the report for the UTC day DATE, reading with GH_TOKEN.
-# REPORT_GIT is where the sealhouse repos are cloned from, REPORT_FORKS the forks.lock to read,
+# REPORT_GIT is where the securesign-pqc repos are cloned from, REPORT_FORKS the forks.lock to read,
 # REPORT_RUN_ID, REPORT_RUN_URL and REPORT_CI describe the run. Nothing is written on any failure.
 # A report is partial, and may still change, until the day has ended and every run it holds has completed.
 set -euo pipefail
