@@ -49,6 +49,8 @@ jobs:
     concurrency: merge-${{ github.ref }}
     outputs:
       image: ${{ steps.image.outputs.image }}
+      head-env: ${{ steps.published.outputs.head-env }}
+      bump-update: ${{ steps.published.outputs.bump-update }}
     env:
       CI_REF: ${{ inputs.ci-ref }}
       SHA: ${{ github.event.after }}
@@ -151,30 +153,65 @@ jobs:
           "${CI_DIR}/hack/cluster-up.sh"
           make "${{ inputs.publish }}"
 
-      # Local lanes do this from merge.sh.
+      # What the hand-off job asks for, so a failed hand-off re-runs alone.
+      - name: Published
+        id: published
+        if: inputs.publish != '' && inputs.upgrade == ''
+        run: |
+          set -euo pipefail
+          [ -f "${CATALOG_REPO:-}/alpha/head.env" ] || exit 0
+          echo "bump-update=true" >>"${GITHUB_OUTPUT}"
+          [ -n "${PUBLISH_SKIPPED:-}" ] || echo "head-env=$(base64 -w0 "${CATALOG_REPO}/alpha/head.env")" >>"${GITHUB_OUTPUT}"
+
+      # setup-envtest installs read-only.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # Its own job: re-running a failed hand-off asks again without building or publishing again. Local lanes do this
+  # from merge.sh.
+  hand-off:
+    needs: merge
+    if: inputs.image || (inputs.publish != '' && inputs.upgrade == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SHA: ${{ github.event.after }}
+      BRANCH: ${{ github.ref_name }}
+      IMAGE: ${{ needs.merge.outputs.image }}
+      HEAD_ENV: ${{ needs.merge.outputs.head-env }}
+      BUMP_UPDATE: ${{ needs.merge.outputs.bump-update }}
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
       - name: Hand off
-        if: inputs.image || (inputs.publish != '' && inputs.upgrade == '')
         env:
           DISPATCH_APP_ID: ${{ secrets.dispatch-app-id }}
           DISPATCH_APP_KEY: ${{ secrets.dispatch-app-key }}
-          IMAGE: ${{ steps.image.outputs.image }}
         run: |
           set -euo pipefail
           [ -z "${SEALHOUSE_CI:-}" ] || exit 0
           if [ -n "${IMAGE}" ]; then
             "${CI_DIR}/hack/request-lane.sh" sealhouse-bump.yaml "fork=${GITHUB_REPOSITORY#*/}" "commit=${SHA}" "image=${IMAGE}" "branch=${BRANCH}"
           fi
-          if [ -f "${CATALOG_REPO:-}/alpha/head.env" ]; then
-            if [ -z "${PUBLISH_SKIPPED:-}" ]; then
-              "${CI_DIR}/hack/request-lane.sh" sealhouse-catalog.yaml "head-env=$(base64 -w0 "${CATALOG_REPO}/alpha/head.env")"
-            fi
+          if [ -n "${HEAD_ENV}" ]; then
+            "${CI_DIR}/hack/request-lane.sh" sealhouse-catalog.yaml "head-env=${HEAD_ENV}"
+          fi
+          if [ -n "${BUMP_UPDATE}" ]; then
             "${CI_DIR}/hack/request-lane.sh" sealhouse-bump-update.yaml
           fi
-
-      # setup-envtest installs read-only.
-      - name: Workspace removable
-        if: always()
-        run: chmod -R u+w .
 
   # With upgrade set: publish pushes the operator, bundle and candidate catalog; each minor runs the upgrade test on
   # its own runner; promote moves the alpha once all pass. The caller's concurrency group keeps runs apart.
@@ -333,6 +370,8 @@ jobs:
     if: always() && needs.publish.result == 'success' && (needs.publish.outputs.skipped == 'true' || needs.upgrade.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      head-env: ${{ steps.promote.outputs.head-env }}
     env:
       CI_REF: ${{ inputs.ci-ref }}
       SHA: ${{ github.event.after }}
@@ -375,6 +414,7 @@ jobs:
           echo "REGISTRY_HOST=ghcr.io" >>"${GITHUB_ENV}"
 
       - name: Promote
+        id: promote
         if: env.SKIPPED != 'true'
         env:
           ALPHA_ENV_B64: ${{ needs.publish.outputs.alpha-env }}
@@ -390,8 +430,36 @@ jobs:
           mkdir -p dist
           base64 -d <<<"${ALPHA_ENV_B64}" >dist/alpha.env
           make "${{ inputs.promote }}"
+          echo "head-env=$(base64 -w0 "${CATALOG_REPO:?}/alpha/head.env")" >>"${GITHUB_OUTPUT}"
 
-      # Local lanes do this from merge.sh.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # As hand-off, for the alpha promote moved.
+  promote-hand-off:
+    needs: [publish, promote]
+    if: ${{ !cancelled() && needs.promote.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SKIPPED: ${{ needs.publish.outputs.skipped }}
+      HEAD_ENV: ${{ needs.promote.outputs.head-env }}
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
       - name: Hand off
         env:
           DISPATCH_APP_ID: ${{ secrets.dispatch-app-id }}
@@ -400,10 +468,6 @@ jobs:
           set -euo pipefail
           [ -z "${SEALHOUSE_CI:-}" ] || exit 0
           if [ "${SKIPPED}" != true ]; then
-            "${CI_DIR}/hack/request-lane.sh" sealhouse-catalog.yaml "head-env=$(base64 -w0 "${CATALOG_REPO:?}/alpha/head.env")"
+            "${CI_DIR}/hack/request-lane.sh" sealhouse-catalog.yaml "head-env=${HEAD_ENV:?}"
           fi
           "${CI_DIR}/hack/request-lane.sh" sealhouse-bump-update.yaml
-
-      - name: Workspace removable
-        if: always()
-        run: chmod -R u+w .

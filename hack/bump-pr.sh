@@ -61,9 +61,9 @@ sed -i "s#^${key}=.*#${key}=${image}#" "${work}/images.env"
 slug="$(printf '%s' "${key}" | tr 'A-Z_' 'a-z-')"
 bump="bump/${version}-${slug}-${short}"
 new="$(gh_commit "${operator}" main "Bump the ${version} ${component} image to ${fork} ${branch} ${short}" "${file}=${work}/images.env")"
-jq -n --arg r "refs/heads/${bump}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${operator}/git/refs" - >/dev/null
+gh_branch "${operator}" "${bump}" "${new}"
 pr="$(jq -n --arg t "Bump the ${version} ${component} image to ${fork} ${branch} ${short}" --arg h "${bump}" \
-  '{title: $t, head: $h, base: "main"}' | gh_api POST "/repos/${operator}/pulls" -)"
+  '{title: $t, head: $h, base: "main"}' | gh_pr "${operator}")"
 gh_request_review "${operator}" "$(jq -r .number <<<"${pr}")"
 echo "operator PR $(jq -r .number <<<"${pr}"): ${bump}"
 

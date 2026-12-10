@@ -30,7 +30,13 @@ jq -e -s --arg c "${csv}" 'any(.[]; .schema == "olm.bundle" and .name == $c)' "$
 
 GH_TOKEN="$(gh_app_token "${BOT_APP_ID:?}" "${BOT_APP_KEY:?}" '{"contents":"write"}' pqc-catalog)"
 export GH_TOKEN
-recorded="$(gh_file "${catalog}" alpha/head.env | sed -n 's/^CSV=//p')"
+current="$(gh_file "${catalog}" alpha/head.env)"
+# A repeated hand-off asks again for what is already recorded.
+if [ "$(sed -n 's/^CSV=//p' <<<"${current}")" = "${csv}" ] && [ "$(sed -n 's/^CATALOG_IMAGE=//p' <<<"${current}")" = "${image}" ]; then
+  echo "${catalog} already records ${csv}"
+  exit 0
+fi
+recorded="$(sed -n 's/^CSV=//p' <<<"${current}")"
 # The head it was published against: BASE_CSV, which differs from
 # PREVIOUS_CSV at an upgrade boundary, or PREVIOUS_CSV from an older publish.
 base="$(get PREVIOUS_CSV)"

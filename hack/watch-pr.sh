@@ -92,9 +92,9 @@ open_pr() {
     specs+=("${f}=${tree}/${f}")
   done < <(git -C "${tree}" diff --name-only)
   new="$(gh_commit "${full}" main "${title}" "${specs[@]}")"
-  jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
+  gh_branch "${full}" "${name}" "${new}"
   pr="$(jq -n --arg t "${title}" --arg h "${name}" --arg d "${body}" '{title: $t, head: $h, base: "main", body: $d}' |
-    gh_api POST "/repos/${full}/pulls" -)"
+    gh_pr "${full}")"
   number="$(jq -r .number <<<"${pr}")"
   echo "${repo}: PR ${number}: ${title}"
   [ -z "${stale}" ] || jq -n --arg b "Opened again on main as #${number}." '{body: $b}' |

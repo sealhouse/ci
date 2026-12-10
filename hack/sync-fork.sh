@@ -43,6 +43,6 @@ gh_disable_foreign_workflows "${repo}"
 open="$(gh_api GET "/repos/${repo}/pulls?state=open&base=rhtas/main&head=${gh_org}:rhtas/sync" | jq length)"
 if [ "${open}" -eq 0 ]; then
   jq -n --arg t "Sync upstream ${branch} $(g rev-parse --short "refs/heads/${branch}")" \
-    '{title: $t, head: "rhtas/sync", base: "rhtas/main", draft: true}' | gh_api POST "/repos/${repo}/pulls" - >/dev/null
+    '{title: $t, head: "rhtas/sync", base: "rhtas/main", draft: true}' | gh_pr "${repo}" >/dev/null
 fi
 echo "${fork}: rhtas/sync is $(g rev-parse --short refs/heads/rhtas/sync)"

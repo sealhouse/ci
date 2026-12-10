@@ -2,6 +2,8 @@
 # test-fork-sync.sh
 set -euo pipefail
 unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
+# Quick retries: the fake fails some paths on purpose.
+export SEALHOUSE_API_RETRY="--retry 2 --retry-delay 1"
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 sync="${ci_root}/hack/fork-sync.sh"

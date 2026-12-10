@@ -51,9 +51,9 @@ inventory_pr() {
   fi
   slug="$(tr -c 'a-zA-Z0-9.\n' - <<<"${module}")"
   new="$(gh_commit "${gh_org}/ci" main "replaces.lock: ${module} => $2 $3" "replaces.lock=${work}/next")"
-  jq -n --arg r "refs/heads/replaces-lock/${slug}-$3" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${gh_org}/ci/git/refs" - >/dev/null
+  gh_branch "${gh_org}/ci" "replaces-lock/${slug}-$3" "${new}"
   pr="$(jq -n --arg t "replaces.lock: ${module} => $2 $3" --arg h "replaces-lock/${slug}-$3" \
-    '{title: $t, head: $h, base: "main"}' | gh_api POST "/repos/${gh_org}/ci/pulls" -)"
+    '{title: $t, head: $h, base: "main"}' | gh_pr "${gh_org}/ci")"
   gh_graphql 'mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }' \
     "$(jq -r .node_id <<<"${pr}")"
   rm -rf "${work}"

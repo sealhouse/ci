@@ -1,6 +1,8 @@
 # GitHub API helpers. Source, do not execute.
 
 gh_api_url="${GITHUB_API_URL:-https://api.github.com}"
+# A blip in GitHub's API, a 5xx or 429, is retried with doubling waits for up to about four minutes.
+read -ra gh_retry <<<"${SEALHOUSE_API_RETRY:---retry 8 --retry-max-time 240}"
 # shellcheck source=hack/org.sh
 source "$(dirname "${BASH_SOURCE[0]}")/org.sh"
 gh_review_team="${SEALHOUSE_REVIEW_TEAM:-maintainers}"
@@ -36,17 +38,45 @@ gh_api() {
   local method="$1" path="$2" body="${3:-}" args=()
   [ -z "${body}" ] || args=(--data-binary "@-")
   if [ "${body}" = - ]; then body="$(cat)"; fi
-  printf '%s' "${body}" | curl -fsS --retry 3 -X "${method}" "${args[@]}" \
+  printf '%s' "${body}" | curl -fsS "${gh_retry[@]}" -X "${method}" "${args[@]}" \
     --config <(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}") \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
     "${gh_api_url}${path}"
+}
+
+# gh_branch REPO NAME SHA creates branch NAME at SHA, or moves it there when it exists: a retried call, or an earlier
+# run that failed after creating it, leaves it behind.
+gh_branch() {
+  local err
+  err="$(mktemp)"
+  if ! jq -n --arg r "refs/heads/$2" --arg s "$3" '{ref: $r, sha: $s}' | gh_api POST "/repos/$1/git/refs" - >/dev/null 2>"${err}" &&
+    ! jq -n --arg s "$3" '{sha: $s, force: true}' | gh_api PATCH "/repos/$1/git/refs/heads/$2" - >/dev/null; then
+    cat "${err}" >&2
+    rm -f "${err}"
+    return 1
+  fi
+  rm -f "${err}"
+}
+
+# gh_pr REPO reads a pull request's JSON and prints the PR it opens, or the one already open from the same head to the
+# same base: a retried call, or an earlier run that failed after opening it, leaves it behind.
+gh_pr() {
+  local body err pr
+  body="$(cat)" err="$(mktemp)"
+  if ! pr="$(printf '%s' "${body}" | gh_api POST "/repos/$1/pulls" - 2>"${err}")"; then
+    pr="$(gh_api GET "/repos/$1/pulls?state=open&per_page=100" |
+      jq --argjson b "${body}" '[.[] | select(.head.ref == $b.head and .base.ref == $b.base)][0] // empty')" || pr=""
+    [ -n "${pr}" ] || { cat "${err}" >&2; rm -f "${err}"; return 1; }
+  fi
+  rm -f "${err}"
+  printf '%s\n' "${pr}"
 }
 
 # gh_file REPO PATH prints a file from the default branch, or nothing if it is absent.
 gh_file() {
   local out code
   out="$(mktemp)"
-  code="$(curl -sS --retry 3 -o "${out}" -w '%{http_code}' \
+  code="$(curl -sS "${gh_retry[@]}" -o "${out}" -w '%{http_code}' \
     --config <(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}") \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
     "${gh_api_url}/repos/$1/contents/$2")"

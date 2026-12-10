@@ -162,10 +162,10 @@ take() {
   new="$(gh_commit "${full}" "${base}" "${message}" "${specs[@]}")" || return 1
   # A branch left by a PR someone closed would stop the new one.
   gh_api DELETE "/repos/${full}/git/refs/heads/${name}" >/dev/null 2>&1 || true
-  jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null || return 1
+  gh_branch "${full}" "${name}" "${new}" || return 1
   pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" \
     --arg d "ci's replaces.lock promotes ${module} to upstream ${release}: this drops its replace." \
-    '{title: $t, head: $h, base: $b, body: $d}' | gh_api POST "/repos/${full}/pulls" -)" || return 1
+    '{title: $t, head: $h, base: $b, body: $d}' | gh_pr "${full}")" || return 1
   # The squash keeps the trailers, which a sync needs to regenerate the carry.
   gh_graphql "mutation(\$id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: \$id, mergeMethod: SQUASH, commitHeadline: $(jq -n --arg s "${headline}" '$s'), commitBody: $(jq -n --arg s "${body}" '$s')}) { clientMutationId } }" \
     "$(jq -r .node_id <<<"${pr}")" || return 1
@@ -189,8 +189,8 @@ drop_line() {
   cmp -s "${work}/current" "${work}/next" && return 0
   title="replaces.lock: drop ${module}, its consumers take upstream ${release}"
   new="$(gh_commit "${gh_org}/ci" main "${title}" "replaces.lock=${work}/next")"
-  jq -n --arg r "refs/heads/${ref}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${gh_org}/ci/git/refs" - >/dev/null
-  pr="$(jq -n --arg t "${title}" --arg h "${ref}" '{title: $t, head: $h, base: "main"}' | gh_api POST "/repos/${gh_org}/ci/pulls" -)"
+  gh_branch "${gh_org}/ci" "${ref}" "${new}"
+  pr="$(jq -n --arg t "${title}" --arg h "${ref}" '{title: $t, head: $h, base: "main"}' | gh_pr "${gh_org}/ci")"
   gh_graphql 'mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }' \
     "$(jq -r .node_id <<<"${pr}")"
   echo "ci PR $(jq -r .number <<<"${pr}"): ${title}"

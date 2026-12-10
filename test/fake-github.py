@@ -54,6 +54,11 @@ class H(BaseHTTPRequestHandler):
             f.write(json.dumps({"method": method, "path": path, "auth": auth, "body": body}) + "\n")
         p = path.split("?")[0]
         q = parse_qs(urlsplit(path).query)
+        once = state.get("fail_once_paths", [])
+        for pattern in once:
+            if re.search(pattern, path):
+                state["fail_once_paths"] = [x for x in once if x != pattern]
+                return self.reply(502, {"message": "Server Error"})
         for pattern in state.get("fail_paths", []):
             if re.search(pattern, path):
                 return self.reply(502, {"message": "Server Error"})
