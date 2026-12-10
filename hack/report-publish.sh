@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# report-publish.sh DATE DAILY commits DAILY as DATE's report, and the rollup, to sealhouse/reports as the bot App.
+# report-publish.sh DATE DAILY commits DAILY as DATE's report, and the rollup, to securesign-pqc/reports as the bot App.
 # report-publish.sh DATE --failed records that collecting DATE failed, unless DATE already has a good report.
 # A report that differs from the published one only in its run and snapshot time is left out, unless the published
 # one was collected REPORT_HEARTBEAT hours (6) or more before it, so the site's collection time stays current.

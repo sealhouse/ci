@@ -53,7 +53,7 @@ bare() {
   git -C "$1" push -q "$2" "${@:3}"
 }
 gitroot="${t}/git"
-mkdir -p "${gitroot}/sealhouse" "${t}/up"
+mkdir -p "${gitroot}/securesign-pqc" "${t}/up"
 export REPORT_GIT="file://${gitroot}"
 
 # Upstream: U0 is the fork base; U1 and U2 arrive for the day's sync; U3 is still waiting.
@@ -73,15 +73,15 @@ mkdir -p "${fork}/.sealhouse"
 echo IMAGE=tsa >"${fork}/.sealhouse/build.env"
 # Its modules: the root takes replaces.lock's sigstore-go release, sub an older one, and neither replaces lib2.
 mkdir -p "${fork}/sub"
-printf 'module example.com/tsa\n\ngo 1.25\n\nrequire (\n\tgithub.com/sigstore/sigstore-go v1.4.0\n\tgithub.com/x/lib2 v1.0.0\n)\n\nreplace github.com/sigstore/sigstore-go => github.com/sealhouse/sigstore-go v1.4.1-rhtas.1\n' >"${fork}/go.mod"
-printf 'module example.com/tsa/sub\n\ngo 1.25\n\nrequire github.com/sigstore/sigstore-go v1.4.0\n\nreplace github.com/sigstore/sigstore-go => github.com/sealhouse/sigstore-go v1.4.0-rhtas.1\n' >"${fork}/sub/go.mod"
+printf 'module example.com/tsa\n\ngo 1.25\n\nrequire (\n\tgithub.com/sigstore/sigstore-go v1.4.0\n\tgithub.com/x/lib2 v1.0.0\n)\n\nreplace github.com/sigstore/sigstore-go => github.com/securesign-pqc/sigstore-go v1.4.1-rhtas.1\n' >"${fork}/go.mod"
+printf 'module example.com/tsa/sub\n\ngo 1.25\n\nrequire github.com/sigstore/sigstore-go v1.4.0\n\nreplace github.com/sigstore/sigstore-go => github.com/securesign-pqc/sigstore-go v1.4.0-rhtas.1\n' >"${fork}/sub/go.mod"
 git -C "${fork}" add .sealhouse/build.env go.mod sub/go.mod
 c0="$(commit "${fork}" "$(at '-3 days')" "UPSTREAM: <carry>: image build")"
 git -C "${fork}" fetch -q "${up}" "${u2}"
 GIT_COMMITTER_DATE="@$(at '02:00') +0000" git -C "${fork}" merge -q --no-ff -m "Merge upstream main ${u2:0:7} into rhtas/main" "${u2}"
 merge="$(git -C "${fork}" rev-parse HEAD)"
 k="$(commit "${fork}" "$(at '02:00')" "UPSTREAM: <drop>: Pin ci")"
-bare "${fork}" "${gitroot}/sealhouse/timestamp-authority.git" rhtas/main
+bare "${fork}" "${gitroot}/securesign-pqc/timestamp-authority.git" rhtas/main
 bare "${up}" "${t}/up/tsa.git" main
 # A library fork with nothing going on.
 lib="${t}/w/sigstore-go"
@@ -95,7 +95,7 @@ p9="$(commit "${lib}" "$(at '-4 days')" "UPSTREAM: 9: nine")"
 # Upstream's releases, which the fork mirrors: v1.5.0 is the first with U3.
 git -C "${lib}" tag v1.4.0 "${u0}"
 git -C "${lib}" tag v1.5.0 "${u3}"
-bare "${lib}" "${gitroot}/sealhouse/sigstore-go.git" rhtas/main v1.4.0 v1.5.0
+bare "${lib}" "${gitroot}/securesign-pqc/sigstore-go.git" rhtas/main v1.4.0 v1.5.0
 printf 'timestamp-authority file://%s main\nsigstore-go file://%s main\n' "${t}/up/tsa.git" "${t}/up/tsa.git" >"${t}/forks.lock"
 export REPORT_FORKS="${t}/forks.lock"
 
@@ -110,7 +110,7 @@ o2="$(commit "${op}" "$(at '-2 days')" "Pin ci 0123456789ab")"
 echo "TSA_IMAGE=x@sha256:1" >"${op}/versions/2.0/images.env"
 git -C "${op}" add versions
 o3="$(commit "${op}" "$(at '04:00')" "Bump the 2.0 tsa image to timestamp-authority rhtas/main ${k:0:12} (#5)")"
-bare "${op}" "${gitroot}/sealhouse/secure-sign-pqc-operator.git" main
+bare "${op}" "${gitroot}/securesign-pqc/secure-sign-pqc-operator.git" main
 
 # The catalog: the first alpha two days before, the second in the day.
 cat_dir="${t}/w/pqc-catalog"
@@ -122,7 +122,7 @@ commit "${cat_dir}" "$(at '-2 days')" "alpha: op.v0.1.0-alpha.1" >/dev/null
 printf 'CSV=op.v0.1.0-alpha.2\nOPERATOR_COMMIT=%s\n' "${o3}" >"${cat_dir}/alpha/head.env"
 git -C "${cat_dir}" add alpha
 commit "${cat_dir}" "$(at '05:00')" "alpha: op.v0.1.0-alpha.2" >/dev/null
-bare "${cat_dir}" "${gitroot}/sealhouse/pqc-catalog.git" main
+bare "${cat_dir}" "${gitroot}/securesign-pqc/pqc-catalog.git" main
 
 # ci, with the soak, vulnerability and watch trend branches.
 ci_dir="${t}/w/ci"
@@ -132,10 +132,10 @@ printf '# <fork> <upstream PR> <carried head> [remove | replaced-by <PR>]\nsigst
 # replaces.lock: sigstore-go waits for upstream's #507, which U3 merged; lib2 for a v9.0.0 upstream has not released.
 # lib3 is promoted to upstream v2.0.0, which needs no lookup.
 printf '# <module> <fork module> <fork version> <drop when> <reason>\n%s\n%s\n%s\n%s\n' \
-  'github.com/sigstore/sigstore-go github.com/sealhouse/sigstore-go v1.4.1-rhtas.1 upstream-pr=507 ML-DSA tokens' \
-  'github.com/x/lib2 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 upstream>=v9.0.0 GO-2026-0007 in lib2' \
-  'github.com/x/lib3 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 promote=v2.0.0 lib3 fix' \
-  'github.com/x/lib4 github.com/sealhouse/timestamp-authority v1.0.1-rhtas.1 carry=56 the fork'"'"'s own change' >"${ci_dir}/replaces.lock"
+  'github.com/sigstore/sigstore-go github.com/securesign-pqc/sigstore-go v1.4.1-rhtas.1 upstream-pr=507 ML-DSA tokens' \
+  'github.com/x/lib2 github.com/securesign-pqc/timestamp-authority v1.0.1-rhtas.1 upstream>=v9.0.0 GO-2026-0007 in lib2' \
+  'github.com/x/lib3 github.com/securesign-pqc/timestamp-authority v1.0.1-rhtas.1 promote=v2.0.0 lib3 fix' \
+  'github.com/x/lib4 github.com/securesign-pqc/timestamp-authority v1.0.1-rhtas.1 carry=56 the fork'"'"'s own change' >"${ci_dir}/replaces.lock"
 git -C "${ci_dir}" add carries.lock replaces.lock
 commit "${ci_dir}" "$(at '-30 days')" "ci" >/dev/null
 git -C "${ci_dir}" switch -q -c soak-trend
@@ -159,10 +159,10 @@ git -C "${ci_dir}" switch -q -c watch-trend main
 } >"${ci_dir}/watch-trend.tsv"
 git -C "${ci_dir}" add watch-trend.tsv
 commit "${ci_dir}" "$(at '08:50')" "Record watch-trend.tsv" >/dev/null
-bare "${ci_dir}" "${gitroot}/sealhouse/ci.git" main soak-trend vuln-trend watch-trend
+bare "${ci_dir}" "${gitroot}/securesign-pqc/ci.git" main soak-trend vuln-trend watch-trend
 
 # The image the day's merge lane pushed for K.
-crane append --insecure -f <(tar -cf - -T /dev/null) -t "${REPORT_REGISTRY}/sealhouse/tsa:rhtas-main-${k:0:12}" >/dev/null 2>&1
+crane append --insecure -f <(tar -cf - -T /dev/null) -t "${REPORT_REGISTRY}/securesign-pqc/tsa:rhtas-main-${k:0:12}" >/dev/null 2>&1
 
 pr() { jq -nc --arg h "$1" --arg sha "$2" --arg a "$3" --arg c "$4" --arg x "$5" --arg m "$6" --arg ms "$7" --argjson n "$8" --arg title "$9" \
   '{number: $n, title: $title, head: {ref: $h, sha: $sha}, base: {ref: (if $h == "rhtas/sync" then "rhtas/main" else "main" end)},
@@ -268,18 +268,18 @@ jq -e --arg k "${k}" --arg p7 "${p7}" --arg p8 "${p8}" --arg p9 "${p9}" --arg h7
   fail "carries: $(jq -c .snapshot.carries "${r}")"
 ok "the snapshot has each fork's waiting upstream commits, current carries with their upstream PRs, and the open PRs"
 jq -e '.snapshot.replaces == [
-  {module: "github.com/sigstore/sigstore-go", fork_module: "github.com/sealhouse/sigstore-go", version: "v1.4.1-rhtas.1", drop: "upstream-pr=507",
+  {module: "github.com/sigstore/sigstore-go", fork_module: "github.com/securesign-pqc/sigstore-go", version: "v1.4.1-rhtas.1", drop: "upstream-pr=507",
     reason: "ML-DSA tokens", condition: {kind: "pr", number: 507, state: "merged", url: "https://github.example/up/tsa/pull/507", released: "v1.5.0"},
     consumers: [{repo: "timestamp-authority", state: "other", files: [
-      {path: "go.mod", replaced: "github.com/sealhouse/sigstore-go v1.4.1-rhtas.1", state: "applied"},
-      {path: "sub/go.mod", replaced: "github.com/sealhouse/sigstore-go v1.4.0-rhtas.1", state: "other"}]}]},
-  {module: "github.com/x/lib2", fork_module: "github.com/sealhouse/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "upstream>=v9.0.0",
+      {path: "go.mod", replaced: "github.com/securesign-pqc/sigstore-go v1.4.1-rhtas.1", state: "applied"},
+      {path: "sub/go.mod", replaced: "github.com/securesign-pqc/sigstore-go v1.4.0-rhtas.1", state: "other"}]}]},
+  {module: "github.com/x/lib2", fork_module: "github.com/securesign-pqc/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "upstream>=v9.0.0",
     reason: "GO-2026-0007 in lib2", condition: {kind: "version", want: "v9.0.0", released: null},
     consumers: [{repo: "timestamp-authority", state: "missing", files: [{path: "go.mod", replaced: null, state: "missing"}]}]},
-  {module: "github.com/x/lib3", fork_module: "github.com/sealhouse/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "promote=v2.0.0",
+  {module: "github.com/x/lib3", fork_module: "github.com/securesign-pqc/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "promote=v2.0.0",
     reason: "lib3 fix", condition: {kind: "promote", want: "v2.0.0", released: null}, consumers: []},
-  {module: "github.com/x/lib4", fork_module: "github.com/sealhouse/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "carry=56",
-    reason: "the fork'"'"'s own change", condition: {kind: "carry", number: 56, url: "https://github.com/sealhouse/timestamp-authority/pull/56", released: null}, consumers: []}]' "${r}" >/dev/null ||
+  {module: "github.com/x/lib4", fork_module: "github.com/securesign-pqc/timestamp-authority", version: "v1.0.1-rhtas.1", drop: "carry=56",
+    reason: "the fork'"'"'s own change", condition: {kind: "carry", number: 56, url: "https://github.com/securesign-pqc/timestamp-authority/pull/56", released: null}, consumers: []}]' "${r}" >/dev/null ||
   fail "replaces: $(jq -c .snapshot.replaces "${r}")"
 ok "the snapshot has each replaces.lock line: how far upstream is with its drop condition, a carry never, and which forks have its replace"
 
@@ -401,7 +401,7 @@ export BOT_APP_ID=11 BOT_APP_KEY="$(cat "${t}/key.pem")"
 rep="${t}/w/reports"
 git init -q -b main "${rep}"
 commit "${rep}" "$(at '-30 days')" "Reports" >/dev/null
-bare "${rep}" "${gitroot}/sealhouse/reports.git" main
+bare "${rep}" "${gitroot}/securesign-pqc/reports.git" main
 : >"${log}"
 "${hack}/report-publish.sh" "${day}" "${r}" >/dev/null
 calls POST /git/trees | jq -e '[.body.tree[].path] == ["data/daily/2026-03-10.json", "data/rollup.json"]' >/dev/null || fail "publish paths"
@@ -414,7 +414,7 @@ mkdir -p "${rep}/data/daily"
 cp "${r}" "${rep}/data/daily/"
 git -C "${rep}" add data
 commit "${rep}" "$(at '+1 day 13:00')" "Report" >/dev/null
-git -C "${rep}" push -q "${gitroot}/sealhouse/reports.git" main
+git -C "${rep}" push -q "${gitroot}/securesign-pqc/reports.git" main
 : >"${log}"
 "${hack}/report-publish.sh" "${day}" --failed >/dev/null
 [ -z "$(calls POST /git/trees)" ] || fail "a failure overwrote a good report"
@@ -446,7 +446,7 @@ REPORT_NOW=2026-03-11T05:00:00Z "${hack}/report-run.sh" >/dev/null
 jq '.partial = true' "${r}" >"${rep}/data/daily/${day}.json"
 git -C "${rep}" add data
 commit "${rep}" "$(at '+1 day 13:00')" "Report" >/dev/null
-git -C "${rep}" push -q "${gitroot}/sealhouse/reports.git" main
+git -C "${rep}" push -q "${gitroot}/securesign-pqc/reports.git" main
 : >"${log}"
 REPORT_NOW=2026-03-11T05:00:00Z "${hack}/report-run.sh" >/dev/null
 [ "$(calls POST /git/trees | jq -c '[.body.tree[0].path]')" = '["data/daily/2026-03-10.json"]
@@ -481,7 +481,7 @@ ok "the site assembles from the data, and refuses a vendored file that differs f
 cp "${ru}" "${rep}/data/rollup.json"
 git -C "${rep}" add data
 commit "${rep}" "$(at '+2 days')" "Report" >/dev/null
-git -C "${rep}" push -q "${gitroot}/sealhouse/reports.git" main
+git -C "${rep}" push -q "${gitroot}/securesign-pqc/reports.git" main
 python3 -m http.server -b 127.0.0.1 -d "${t}/site" 5009 >/dev/null 2>&1 &
 http_pid=$!
 for _ in $(seq 100); do curl -fs http://127.0.0.1:5009/ >/dev/null && break; sleep 0.1; done

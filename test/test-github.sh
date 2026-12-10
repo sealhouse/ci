@@ -52,7 +52,7 @@ openssl dgst -sha256 -verify "${t}/pub.pem" -signature "${t}/sig" "${t}/signed" 
 cut -d. -f2 <<<"${jwt}" | tr -- '-_' '+/' | awk '{ l = length($0) % 4; printf "%s%s", $0, substr("==", 1, l ? 4 - l : 0) }' |
   openssl base64 -d -A | jq -e '.iss == "22"' >/dev/null || fail "the JWT names the wrong App"
 calls POST access_tokens | jq -e '.body == {permissions: {actions: "write"}, repositories: ["ci"]}' >/dev/null || fail "dispatch token scope"
-calls POST 'sealhouse/ci/actions/workflows/sealhouse-bump.yaml/dispatches' |
+calls POST 'securesign-pqc/ci/actions/workflows/sealhouse-bump.yaml/dispatches' |
   jq -e '.auth == "Bearer installation-token" and .body == {ref: "main", inputs: {fork: "cosign", image: "x"}}' >/dev/null || fail "dispatch"
 ok "request-lane signs a JWT, narrows its token and dispatches"
 
@@ -78,9 +78,9 @@ export SEALHOUSE_GIT_BASE="${t}/origin"
 : >"${t}/empty"
 tar -C "${t}" -cf "${t}/layer.tar" empty
 commit="$(git -C "${tsa}" rev-parse HEAD)"
-crane append --insecure -f "${t}/layer.tar" -t "${registry}/sealhouse/tsa:rhtas-main-${commit:0:12}" >/dev/null 2>&1
-digest="$(crane digest --insecure "${registry}/sealhouse/tsa:rhtas-main-${commit:0:12}")"
-image="${registry}/sealhouse/tsa@${digest}"
+crane append --insecure -f "${t}/layer.tar" -t "${registry}/securesign-pqc/tsa:rhtas-main-${commit:0:12}" >/dev/null 2>&1
+digest="$(crane digest --insecure "${registry}/securesign-pqc/tsa:rhtas-main-${commit:0:12}")"
+image="${registry}/securesign-pqc/tsa@${digest}"
 file=versions/2.0/images.env
 state "$(jq -n --arg f "${file}" '{files: {($f): "# Pins.\nTSA_IMAGE=old\nOTHER_IMAGE=keep\n"},
   pulls: [{number: 9, node_id: "PR_old", head: {ref: "bump/2.0-tsa-image-aaaaaaaaaaaa", sha: "d"}},
@@ -104,7 +104,7 @@ ok "bump-pr opens one PR, asks the maintainers for a review, closes the stale on
 state "$(jq -n --arg f "${file}" '{files: {($f): "TSA_IMAGE=old\n"}, pulls: [], reviews_refused: true}')"
 reset_log
 "${hack}/bump-pr.sh" timestamp-authority "${commit}" "${image}" rhtas/main >"${t}/out" 2>&1 || fail "a refused review request stopped bump-pr"
-grep -q '::warning::could not request a review from sealhouse/maintainers' "${t}/out" || fail "no warning for a refused review request"
+grep -q '::warning::could not request a review from securesign-pqc/maintainers' "${t}/out" || fail "no warning for a refused review request"
 calls POST /graphql | grep -q . || fail "a refused review request skipped auto-merge"
 state '{"reviews_refused": false}'
 ok "bump-pr warns and carries on when GitHub refuses the review request"
@@ -231,7 +231,7 @@ ok "bump-update reports a PR GitHub will not update, and goes on to the next"
 
 # Bumps of two images, on neighbouring lines, and a bump left behind by a newer one of the same image.
 h12="aaaaaaaaaaaa" i12="bbbbbbbbbbbb" d64="$(printf 'c%.0s' {1..64})" e64="$(printf 'e%.0s' {1..64})"
-main_env=$'# Pins.\nTSA_IMAGE=ghcr.io/sealhouse/tsa@sha256:new\nFULCIO_IMAGE=ghcr.io/sealhouse/fulcio@sha256:old\n'
+main_env=$'# Pins.\nTSA_IMAGE=ghcr.io/securesign-pqc/tsa@sha256:new\nFULCIO_IMAGE=ghcr.io/securesign-pqc/fulcio@sha256:old\n'
 tsa_pr="$(jq -nc --arg r "bump/2.0-tsa-image-${h12}" '{number: 11, node_id: "x", title: "Bump the 2.0 tsa image to timestamp-authority rhtas/main aaaaaaaaaaaa", head: {ref: $r, sha: "shaT"}}')"
 ful_pr="$(jq -nc --arg r "bump/2.0-fulcio-image-${i12}" '{number: 12, node_id: "x", title: "Bump the 2.0 fulcio image to fulcio rhtas/main bbbbbbbbbbbb", head: {ref: $r, sha: "shaF"}}')"
 rebuild_with() { # PULLS FILES_AT BEHIND
@@ -241,24 +241,24 @@ rebuild_with() { # PULLS FILES_AT BEHIND
   "${hack}/bump-update.sh" >"${t}/out" || fail "bump-update failed: $(cat "${t}/out")"
 }
 rebuild_with "[${ful_pr}]" "$(jq -nc --arg e "# Pins.
-TSA_IMAGE=ghcr.io/sealhouse/tsa@sha256:old
-FULCIO_IMAGE=ghcr.io/sealhouse/fulcio@sha256:${d64}
+TSA_IMAGE=ghcr.io/securesign-pqc/tsa@sha256:old
+FULCIO_IMAGE=ghcr.io/securesign-pqc/fulcio@sha256:${d64}
 " '{shaF: {"versions/2.0/images.env": $e}}')" "{\"bump/2.0-fulcio-image-${i12}\": 1}"
 [ -z "$(calls PUT update-branch)" ] || fail "a bump was merged with main, not rebuilt"
-calls POST /git/blobs | jq -j .body.content | diff - <(printf '# Pins.\nTSA_IMAGE=ghcr.io/sealhouse/tsa@sha256:new\nFULCIO_IMAGE=ghcr.io/sealhouse/fulcio@sha256:%s\n' "${d64}") >/dev/null ||
+calls POST /git/blobs | jq -j .body.content | diff - <(printf '# Pins.\nTSA_IMAGE=ghcr.io/securesign-pqc/tsa@sha256:new\nFULCIO_IMAGE=ghcr.io/securesign-pqc/fulcio@sha256:%s\n' "${d64}") >/dev/null ||
   fail "the rebuilt bump is not main with its image line: $(calls POST /git/blobs | jq -r .body.content)"
 calls POST /git/commits | jq -e '.body.parents == ["'"$(printf 'a%.0s' {1..40})"'"] and (.body.message | startswith("Bump the 2.0 fulcio image"))' >/dev/null || fail "the rebuilt bump is not on main"
 calls PATCH "git/refs/heads/bump/2.0-fulcio-image-${i12}$" | jq -e '.body.force == true and (.body.sha | length) == 40' >/dev/null || fail "the bump branch was not moved"
 ok "bump-update rebuilds a bump on main, keeping main's other image, instead of merging the neighbouring line"
 
-rebuild_with "[${tsa_pr}, ${ful_pr}]" "$(jq -nc --arg e "TSA_IMAGE=ghcr.io/sealhouse/tsa@sha256:new
+rebuild_with "[${tsa_pr}, ${ful_pr}]" "$(jq -nc --arg e "TSA_IMAGE=ghcr.io/securesign-pqc/tsa@sha256:new
 " '{shaT: {"versions/2.0/images.env": $e}}')" "{\"bump/2.0-tsa-image-${h12}\": 1, \"bump/2.0-fulcio-image-${i12}\": 1}"
 calls PATCH 'pulls/11$' | jq -e '.body.state == "closed"' >/dev/null || fail "a bump main already has was left open"
 calls DELETE "git/refs/heads/bump/2.0-tsa-image-${h12}$" | grep -q . || fail "a bump main already has kept its branch"
 [ -z "$(calls POST /git/commits)" ] || fail "rebuilt a bump main already has"
 ok "bump-update closes a bump whose image main already pins"
 
-rebuild_with "[${tsa_pr}, ${ful_pr}]" "$(jq -nc --arg e "FULCIO_IMAGE=ghcr.io/sealhouse/fulcio@sha256:${d64}
+rebuild_with "[${tsa_pr}, ${ful_pr}]" "$(jq -nc --arg e "FULCIO_IMAGE=ghcr.io/securesign-pqc/fulcio@sha256:${d64}
 " '{shaF: {"versions/2.0/images.env": $e}}')" "{\"bump/2.0-tsa-image-${h12}\": 1, \"bump/2.0-fulcio-image-${i12}\": 1}"
 grep -q 'PR 11 .*could not be rebuilt on main' "${t}/out" || fail "a bump that cannot be rebuilt not reported"
 calls PATCH "git/refs/heads/bump/2.0-fulcio-image-${i12}$" | grep -q . || fail "a bump that cannot be rebuilt blocked the next"
@@ -271,7 +271,7 @@ botpr() { printf '{"number": %s, "node_id": "x", "user": {"login": "%s"}, "head"
 signed() { jq -nc --arg m "$1" --arg a "${2:-sealhouse-bot[bot]}" --argjson v "${3:-true}" '[{author: {login: $a}, committer: {login: "web-flow"}, commit: {message: $m, verification: {verified: $v}}}]'; }
 pinfile() { # FILE OLD NEW [EXTRA_LINE]
   jq -nc --arg f "$1" --arg o "$2" --arg n "$3" --arg x "${4:-}" '{filename: $f, status: "modified",
-    patch: ("@@ -1,4 +1,4 @@\n jobs:\n-    uses: sealhouse/ci/.github/workflows/pr.yaml@\($o)\n+    uses: sealhouse/ci/.github/workflows/pr.yaml@\($n)\n     with:\n-      ci-ref: \($o)\n+      ci-ref: \($n)" + (if $x == "" then "" else "\n+" + $x end))}'
+    patch: ("@@ -1,4 +1,4 @@\n jobs:\n-    uses: securesign-pqc/ci/.github/workflows/pr.yaml@\($o)\n+    uses: securesign-pqc/ci/.github/workflows/pr.yaml@\($n)\n     with:\n-      ci-ref: \($o)\n+      ci-ref: \($n)" + (if $x == "" then "" else "\n+" + $x end))}'
 }
 pin_msg="UPSTREAM: <drop>: Pin ci ${p40:0:12}
 
@@ -303,13 +303,13 @@ envfile() { # FILE KEY OLD NEW [EXTRA_LINE]
 }
 d64="$(printf 'c%.0s' {1..64})"
 bump_ref="bump/2.0-rekor-tiles-image-aaaaaaaaaaaa"
-new_img="${registry}/sealhouse/rekor-tiles@sha256:${d64}"
+new_img="${registry}/securesign-pqc/rekor-tiles@sha256:${d64}"
 bump_with() { # FILES [RED]
   merge_with "[$(botpr 7 "${bump_ref}" 'sealhouse-bot[bot]'), $(botpr 5 bump/2.0-tsa-image-bbbbbbbbbbbb 'sealhouse-bot[bot]')]" \
     "$(jq -nc --argjson c "$(signed 'Bump the 2.0 rekor-tiles image to rekor-tiles rhtas/main aaaaaaaaaaaa')" --argjson f "$1" --argjson r "${red}" --arg red "${2:-}" \
       '{pr_commits: {"5": $c, "7": $c}, pr_files: {"5": $f, "7": $f}} + (if $red == "" then {} else {checks_by_sha: {sha5: $r}} end)')"
 }
-good_bump="[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "${new_img}")]"
+good_bump="[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "${new_img}")]"
 bump_with "${good_bump}" red
 calls PUT 'pulls/7/merge$' | jq -e '.body == {merge_method: "squash", sha: "sha7", commit_title: "Bump the 2.0 rekor-tiles image to rekor-tiles rhtas/main aaaaaaaaaaaa", commit_message: ""}' >/dev/null ||
   fail "a green bump that only moves its image was not merged: $(cat "${t}/out")"
@@ -317,12 +317,12 @@ calls PUT 'pulls/7/merge$' | jq -e '.body == {merge_method: "squash", sha: "sha7
 grep -q 'PR 5 .*needs a maintainer: pr / pr' "${t}/out" || fail "a red bump not reported"
 ok "bot-merge squashes a green bump that only moves its image's digest, past a red bump of another image"
 for bad in \
-  "[$(envfile versions/2.0/images.env TSA_IMAGE ghcr.io/sealhouse/tsa@sha256:old "${registry}/sealhouse/tsa@sha256:${d64}")]" \
-  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "${registry}/sealhouse/other@sha256:${d64}")]" \
-  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "evil.example/rekor-tiles@sha256:${d64}")]" \
-  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "${registry}/sealhouse/rekor-tiles:latest")]" \
-  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "${new_img}" "TSA_IMAGE=x")]" \
-  "[$(envfile versions/2.1/images.env REKOR_TILES_IMAGE ghcr.io/sealhouse/rekor-tiles@sha256:old "${new_img}")]" \
+  "[$(envfile versions/2.0/images.env TSA_IMAGE ghcr.io/securesign-pqc/tsa@sha256:old "${registry}/securesign-pqc/tsa@sha256:${d64}")]" \
+  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "${registry}/securesign-pqc/other@sha256:${d64}")]" \
+  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "evil.example/rekor-tiles@sha256:${d64}")]" \
+  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "${registry}/securesign-pqc/rekor-tiles:latest")]" \
+  "[$(envfile versions/2.0/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "${new_img}" "TSA_IMAGE=x")]" \
+  "[$(envfile versions/2.1/images.env REKOR_TILES_IMAGE ghcr.io/securesign-pqc/rekor-tiles@sha256:old "${new_img}")]" \
   "$(jq -c '. + [{filename: "main.go", status: "modified"}]' <<<"${good_bump}")"; do
   bump_with "${bad}"
   [ -z "$(calls PUT 'pulls/7/merge$')" ] || fail "merged a bump that changes more than its image: ${bad}"
@@ -383,7 +383,7 @@ stale_with "${three}" '{"sha12": 2, "sha14": 1}'
 calls PUT 'pulls/4/merge$' | grep -q . || fail "an up to date PR did not merge"
 calls GET "app/compare/rhtas/main...sha4" | grep -q . || fail "the PR was not compared with rhtas/main"
 [ -z "$(calls PUT 'pulls/(12|14)/merge$')" ] || fail "merged a PR rhtas/main has moved past"
-[ "$(calls PUT 'update-branch$' | jq -r .path)" = /repos/sealhouse/app/pulls/12/update-branch ] || fail "did not bring only the oldest stale PR up to date: $(calls PUT update-branch)"
+[ "$(calls PUT 'update-branch$' | jq -r .path)" = /repos/securesign-pqc/app/pulls/12/update-branch ] || fail "did not bring only the oldest stale PR up to date: $(calls PUT update-branch)"
 calls PUT 'pulls/12/update-branch$' | jq -e '.body == {expected_head_sha: "sha12"}' >/dev/null || fail "the update did not name the tested head"
 grep -q 'PR 12 (.*) is 2 behind rhtas/main' "${t}/out" && grep -q 'brought PR 12 (.*) up to date' "${t}/out" || fail "the update not reported: $(cat "${t}/out")"
 ok "bot-merge on a fork merges an up to date PR and brings only the oldest stale one up to date"
@@ -501,10 +501,10 @@ pin_merge() { # REPO FILES [EXTRA_STATE]
   reset_log
   "${hack}/bot-merge.sh" "$1" main >"${t}/out"
 }
-res_old="uses: sealhouse/ci/.github/workflows/resilience.yaml@${o40}
+res_old="uses: securesign-pqc/ci/.github/workflows/resilience.yaml@${o40}
   ci-ref: ${o40}
   image: ${hg}:1.27-fips-builder@${dc}"
-res_new="uses: sealhouse/ci/.github/workflows/resilience.yaml@${p40}
+res_new="uses: securesign-pqc/ci/.github/workflows/resilience.yaml@${p40}
   ci-ref: ${p40}
   image: ${hg}:1.27-fips-builder@${da}"
 env_move="$(wfile versions/2.0/images.env "NGINX_IMAGE=${ng}@${dc}" "NGINX_IMAGE=${ng}@${da}")"
@@ -531,7 +531,7 @@ ok "bot-merge squashes an operator ci-pin PR that also moves watched files to ci
 pin="$(printf 'f%.0s' {1..40})"
 old="$(printf 'e%.0s' {1..40})"
 printf 'app https://example.com/app.git main\n' >"${t}/repin-forks.lock"
-caller_yaml="uses: sealhouse/ci/.github/workflows/pr.yaml@${old}\nwith:\n  ci-ref: ${old}\n"
+caller_yaml="uses: securesign-pqc/ci/.github/workflows/pr.yaml@${old}\nwith:\n  ci-ref: ${old}\n"
 stale_pin='{"number": 5, "node_id": "x", "base": {"ref": "rhtas/main"}, "head": {"ref": "ci-pin/oldoldoldold", "sha": "s"}}'
 # operator_origin DIR FILE=CONTENT... makes the operator's main, which repin clones.
 operator_origin() {
@@ -563,8 +563,8 @@ calls PATCH 'pulls/5$' | jq -e '.body.state == "closed"' >/dev/null || fail "sta
 reset_log
 FORKS_LOCK="${t}/repin-forks.lock" "${hack}/repin.sh" "${pin}" >"${t}/out"
 [ -z "$(calls POST /git/commits)" ] || fail "opened the same ci-pin PR twice"
-operator_origin ".github/workflows/sealhouse-pr.yaml=uses: sealhouse/ci/.github/workflows/pr.yaml@${pin}\\n"
-state "{\"files\": {\".github/workflows/sealhouse-pr.yaml\": \"uses: sealhouse/ci/.github/workflows/pr.yaml@${pin}\\n\"}, \"pulls\": []}"
+operator_origin ".github/workflows/sealhouse-pr.yaml=uses: securesign-pqc/ci/.github/workflows/pr.yaml@${pin}\\n"
+state "{\"files\": {\".github/workflows/sealhouse-pr.yaml\": \"uses: securesign-pqc/ci/.github/workflows/pr.yaml@${pin}\\n\"}, \"pulls\": []}"
 reset_log
 FORKS_LOCK="${t}/repin-forks.lock" "${hack}/repin.sh" "${pin}" >"${t}/out"
 [ -z "$(calls POST /git/commits)" ] || fail "opened a ci-pin PR on a caller already pinned"
@@ -573,7 +573,7 @@ ok "repin opens one PR per caller, keeps the trailer, and closes stale ones"
 
 # The operator's pin moves the files watch.lock names to the pinned ci's images.lock, in the same commit: one of
 # them, the resilience caller, pins ci and a watched image both.
-resilience_yaml="uses: sealhouse/ci/.github/workflows/resilience.yaml@${old}\nwith:\n  ci-ref: ${old}\n  image: ${hg}:1.27-fips-builder@${dc}\n"
+resilience_yaml="uses: securesign-pqc/ci/.github/workflows/resilience.yaml@${old}\nwith:\n  ci-ref: ${old}\n  image: ${hg}:1.27-fips-builder@${dc}\n"
 operator_origin ".github/workflows/sealhouse-pr.yaml=${caller_yaml}" ".github/workflows/sealhouse-resilience.yaml=${resilience_yaml}" \
   "versions/2.0/images.env=NGINX_IMAGE=${ng}@${dc}\nTSA_IMAGE=t.example/tsa@${dc}\n"
 printf '%s\n' "${w_lock}" >"${t}/repin-watch.lock"
@@ -623,8 +623,8 @@ other="sha256:$(printf '0%.0s' {1..64})"
 expect_fail "${hack}/bump-pr.sh" not-a-fork "${commit}" "${image}" rhtas/main
 expect_fail "${hack}/bump-pr.sh" timestamp-authority nothex "${image}" rhtas/main
 expect_fail "${hack}/bump-pr.sh" timestamp-authority "${commit}" "${image}" evil
-expect_fail "${hack}/bump-pr.sh" timestamp-authority "${commit}" "evil.example/sealhouse/tsa@${digest}" rhtas/main
-expect_fail "${hack}/bump-pr.sh" timestamp-authority "${commit}" "${registry}/sealhouse/tsa@${other}" rhtas/main
+expect_fail "${hack}/bump-pr.sh" timestamp-authority "${commit}" "evil.example/securesign-pqc/tsa@${digest}" rhtas/main
+expect_fail "${hack}/bump-pr.sh" timestamp-authority "${commit}" "${registry}/securesign-pqc/tsa@${other}" rhtas/main
 [ ! -s "${log}" ] || fail "a refused bump called the API"
 ok "bump-pr refuses bad inputs and an image its lane's tag does not name, before minting a token"
 
@@ -633,15 +633,15 @@ csv=secure-sign-pqc-operator.v2.0.0-alpha.3
 mkdir -p "${t}/image/configs/secure-sign-pqc-operator"
 jq -n --arg c "${csv}" '{schema: "olm.bundle", name: $c}' >"${t}/image/configs/secure-sign-pqc-operator/catalog.json"
 tar -C "${t}/image" -cf "${t}/catalog.tar" configs
-crane append --insecure -f "${t}/catalog.tar" -t "${registry}/sealhouse/pqc-catalog:candidate" >/dev/null 2>&1
-catalog="${registry}/sealhouse/pqc-catalog@$(crane digest --insecure "${registry}/sealhouse/pqc-catalog:candidate")"
+crane append --insecure -f "${t}/catalog.tar" -t "${registry}/securesign-pqc/pqc-catalog:candidate" >/dev/null 2>&1
+catalog="${registry}/securesign-pqc/pqc-catalog@$(crane digest --insecure "${registry}/securesign-pqc/pqc-catalog:candidate")"
 head_env() { printf 'CATALOG_IMAGE=%s\nCSV=%s\nPREVIOUS_CSV=%s\nOPERATOR_COMMIT=%s\n' "$1" "$2" "${3:-}" "${commit}" | base64 -w0; }
 reset_log
 expect_fail "${hack}/record-catalog.sh" "$(head_env "${catalog}" "${csv}")"
 crane tag --insecure "${catalog}" alpha
 expect_fail "${hack}/record-catalog.sh" "$(head_env "${catalog}" secure-sign-pqc-operator.v9.9.9)"
 expect_fail "${hack}/record-catalog.sh" "$(printf 'EVIL=1\n' | base64 -w0)"
-expect_fail "${hack}/record-catalog.sh" "$(head_env "${registry}/sealhouse/tsa@${digest}" "${csv}")"
+expect_fail "${hack}/record-catalog.sh" "$(head_env "${registry}/securesign-pqc/tsa@${digest}" "${csv}")"
 [ ! -s "${log}" ] || fail "a refused record called the API"
 state '{"files": {}}'
 "${hack}/record-catalog.sh" "$(head_env "${catalog}" "${csv}" secure-sign-pqc-operator.v2.0.0-alpha.2)" >"${t}/out" 2>&1 &&
@@ -735,7 +735,7 @@ state "{\"pulls\": [], \"workflows\": ${workflows}}"
 "${hack}/sync-finish.sh" app >"${t}/out"
 grep -q 'no sync PR' "${t}/out" || fail "no PR"
 grep -q 'disabled .github/workflows/ci.yml' "${t}/out" || fail "reports the disabled workflow"
-[ "$(calls PUT '/actions/workflows/[0-9]+/disable$' | jq -r .path)" = /repos/sealhouse/app/actions/workflows/2/disable ] ||
+[ "$(calls PUT '/actions/workflows/[0-9]+/disable$' | jq -r .path)" = /repos/securesign-pqc/app/actions/workflows/2/disable ] ||
   fail "disables only the active upstream workflow, even with no sync PR"
 state '{"workflows": []}'
 state "{\"pulls\": [${sync_pr}], \"checks\": [${guard}]}"
@@ -782,7 +782,7 @@ publish() {
   echo "${ver}" >>"${dir}/list"
 }
 publish example.com/lib v1.0.0 example.com/lib
-publish github.com/sealhouse/foo v1.2.1-rhtas.1 example.com/lib
+publish github.com/securesign-pqc/foo v1.2.1-rhtas.1 example.com/lib
 
 repo_from() {
   git -C "$1" add -A
@@ -819,10 +819,10 @@ state '{"pulls": [], "files": {"replaces.lock": "# inventory\n"}}'
 reset_log
 "${hack}/release-library.sh" foo . "CVE-2026-1 in foo's parser" 'upstream>=v1.3.0' >/dev/null
 git -C "${t}/origin/foo.git" rev-parse -q --verify refs/tags/v1.2.1-rhtas.1 >/dev/null || fail "the release tag was not pushed"
-line="github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.1 upstream>=v1.3.0 CVE-2026-1 in foo's parser"
+line="github.com/example-sh/foo github.com/securesign-pqc/foo v1.2.1-rhtas.1 upstream>=v1.3.0 CVE-2026-1 in foo's parser"
 calls POST /git/blobs | jq -r .body.content | grep -qxF "${line}" || fail "replaces.lock line"
 calls POST /git/blobs | jq -r .body.content | grep -qx '# inventory' || fail "replaces.lock lost a line"
-calls POST 'sealhouse/ci/pulls$' | jq -e '.body.base == "main"' >/dev/null || fail "the inventory PR"
+calls POST 'securesign-pqc/ci/pulls$' | jq -e '.body.base == "main"' >/dev/null || fail "the inventory PR"
 calls POST /graphql | grep -q SQUASH || fail "inventory auto-merge"
 ok "release-library tags the module and opens the inventory PR, with a reason of several words last"
 
@@ -848,7 +848,7 @@ printf 'package foo\n\nconst X = 2\n' >"${foo}/foo.go"
 git -C "${foo}" add -A; git -C "${foo}" commit -q -m "upstream's fix"
 fix="$(git -C "${foo}" rev-parse HEAD)"
 git -C "${foo}" push -q "${t}/origin/foo.git" rhtas/main
-printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 upstream-pr=7 foo's fix, not yet released" >"${SEALHOUSE_REPLACES}"
+printf '%s\n' "github.com/example-sh/foo github.com/securesign-pqc/foo v1.2.1-rhtas.2 upstream-pr=7 foo's fix, not yet released" >"${SEALHOUSE_REPLACES}"
 removable() { "${hack}/release-library.sh" --removable 2>"${t}/err"; }
 state '{"upstream_pulls": {"example-sh/foo#7": {"merged": false, "merge_commit_sha": null}}}'
 [ -z "$(removable)" ] || fail "an unmerged PR was removable: $(removable)"
@@ -859,16 +859,16 @@ git -C "${foo}" tag v1.3.0-rc.1; git -C "${foo}" push -q "${t}/origin/foo.git" v
 git -C "${foo}" tag v1.3.0; git -C "${foo}" push -q "${t}/origin/foo.git" v1.3.0
 [ "$(removable)" = "github.com/example-sh/foo: upstream released #7 in v1.3.0 (foo's fix, not yet released); set its drop to promote=v1.3.0 to move its consumers to it" ] ||
   fail "the released PR: $(removable) $(cat "${t}/err")"
-printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 upstream>=v1.3.0 CVE-2026-1" >"${SEALHOUSE_REPLACES}"
+printf '%s\n' "github.com/example-sh/foo github.com/securesign-pqc/foo v1.2.1-rhtas.2 upstream>=v1.3.0 CVE-2026-1" >"${SEALHOUSE_REPLACES}"
 [ "$(removable)" = "github.com/example-sh/foo: upstream released v1.3.0, which meets upstream>=v1.3.0 (CVE-2026-1); set its drop to promote=v1.3.0 to move its consumers to it" ] ||
   fail "upstream>=: $(removable) $(cat "${t}/err")"
-printf '%s\n' "github.com/example-sh/foo github.com/sealhouse/foo v1.2.1-rhtas.2 carry=7 the fork's own change" >"${SEALHOUSE_REPLACES}"
+printf '%s\n' "github.com/example-sh/foo github.com/securesign-pqc/foo v1.2.1-rhtas.2 carry=7 the fork's own change" >"${SEALHOUSE_REPLACES}"
 [ -z "$(removable)" ] || fail "a carry line was removable: $(removable)"
 state '{"upstream_pulls": {}}'
 ok "release-library --removable waits for upstream to release the PR, or the version, and never lists a carry"
 
 # Consumers.
-printf 'example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 upstream>=v1.3.0 CVE-2026-1\n' >"${SEALHOUSE_REPLACES}"
+printf 'example.com/lib github.com/securesign-pqc/foo v1.2.1-rhtas.1 upstream>=v1.3.0 CVE-2026-1\n' >"${SEALHOUSE_REPLACES}"
 id="$(sha256sum "${SEALHOUSE_REPLACES}" | cut -c1-12)"
 stale='{"number": 3, "node_id": "x", "base": {"ref": "rhtas/main"}, "head": {"ref": "replaces/oldoldoldold", "sha": "s"}}'
 state "{\"pulls\": [${stale}]}"
@@ -908,7 +908,7 @@ mkdir -p "${cw}/tools/lint"
 printf 'module example.com/consumer/tools/lint\n\ngo %s\n\nrequire example.com/wide v1.0.0\n' "${gover}" >"${cw}/tools/lint/go.mod"
 printf 'package main\n\nimport _ "example.com/wide"\n\nfunc main() {}\n' >"${cw}/tools/lint/main.go"
 for m in . tools/bundle tools/lint; do
-  go mod edit -replace=example.com/lib=github.com/sealhouse/foo@v1.2.1-rhtas.1 "${cw}/${m}/go.mod"
+  go mod edit -replace=example.com/lib=github.com/securesign-pqc/foo@v1.2.1-rhtas.1 "${cw}/${m}/go.mod"
   go -C "${cw}/${m}" mod tidy 2>/dev/null
 done
 git -C "${cw}" add -A
@@ -918,10 +918,10 @@ git -C "${cw}" push -q origin rhtas/main
 new_pin="$(git -C "${root}" rev-parse HEAD)"
 old_pin="$(git -C "${root}" log --reverse --format=%H -G'promote=' -- hack/lib.sh | sed -n 1p)^"
 old_pin="$(git -C "${root}" rev-parse "${old_pin}")"
-# pin_lane DIR REPO BRANCH PIN commits REPO's PR lane pinning ci PIN in its working copy DIR, and pushes it.
+# pin_lane DIR REPO BRANCH PIN [ORG] commits REPO's PR lane pinning ORG's ci PIN in its working copy DIR, and pushes it.
 pin_lane() {
   mkdir -p "$1/.github/workflows"
-  printf 'jobs:\n  pr:\n    uses: sealhouse/ci/.github/workflows/pr.yaml@%s\n' "$4" >"$1/.github/workflows/sealhouse-pr.yaml"
+  printf 'jobs:\n  pr:\n    uses: %s/ci/.github/workflows/pr.yaml@%s\n' "${5:-securesign-pqc}" "$4" >"$1/.github/workflows/sealhouse-pr.yaml"
   git -C "$1" add -A
   git -C "$1" commit -q -m "Pin ci"
   git -C "$1" push -q "${t}/origin/$2.git" "$3"
@@ -929,7 +929,7 @@ pin_lane() {
 pin_lane "${foo}" foo rhtas/main "${new_pin}"
 pin_lane "${cw}" consumer rhtas/main "${new_pin}"
 pin_lane "${op}" secure-sign-pqc-operator main "${old_pin}"
-promote_line='example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 promote=v1.3.0 CVE-2026-1'
+promote_line='example.com/lib github.com/securesign-pqc/foo v1.2.1-rhtas.1 promote=v1.3.0 CVE-2026-1'
 printf '%s\n' "${promote_line}" >"${SEALHOUSE_REPLACES}"
 expect_fail "${hack}/replace-promote.sh" --check "${SEALHOUSE_REPLACES}"
 grep -q "secure-sign-pqc-operator: its main pins ci ${old_pin:0:12}, which refuses promote= lines" "${t}/out" ||
@@ -940,18 +940,22 @@ printf '%s\n' "${promote_line/v1.3.0/v9.9.9}" >"${t}/bad.lock"
 expect_fail "${hack}/replace-promote.sh" --check "${t}/bad.lock"
 grep -q 'promote=v9.9.9, but foo has no upstream tag v9.9.9' "${t}/out" || fail "unexpected --check error: $(cat "${t}/out")"
 # carry=N needs N merged on the line's fork, and every lane on a ci that reads carry= lines.
-carry_line="example.com/lib github.com/sealhouse/foo v1.2.1-rhtas.1 carry=56 the fork's own change"
+carry_line="example.com/lib github.com/securesign-pqc/foo v1.2.1-rhtas.1 carry=56 the fork's own change"
 printf '%s\n' "${carry_line}" >"${t}/carry.lock"
-state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
+state '{"upstream_pulls": {"securesign-pqc/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
 "${hack}/replace-promote.sh" --check "${t}/carry.lock" >"${t}/out" 2>&1 || fail "--check refused a merged fork PR: $(cat "${t}/out")"
-state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": false, "merge_commit_sha": null, "state": "open"}}}'
+state '{"upstream_pulls": {"securesign-pqc/foo#56": {"merged": false, "merge_commit_sha": null, "state": "open"}}}'
 expect_fail "${hack}/replace-promote.sh" --check "${t}/carry.lock"
 grep -q "carry=56, but foo's PR 56 is open" "${t}/out" || fail "an open fork PR not refused: $(cat "${t}/out")"
-state '{"upstream_pulls": {"sealhouse/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
+state '{"upstream_pulls": {"securesign-pqc/foo#56": {"merged": true, "merge_commit_sha": "abc", "state": "closed"}}}'
 carry_pin="$(git -C "${root}" log --reverse --format=%H -G'carry=' -- hack/lib.sh | sed -n 1p)^"
 pin_lane "${op}" secure-sign-pqc-operator main "$(git -C "${root}" rev-parse "${carry_pin}")"
 expect_fail "${hack}/replace-promote.sh" --check "${t}/carry.lock"
 grep -q "secure-sign-pqc-operator: its main pins ci .*, which refuses carry= lines" "${t}/out" || fail "a consumer pinning a ci without carry= was not refused: $(cat "${t}/out")"
+pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}"
+# A lane still naming the org ci had before a rename pins the same commits.
+pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}" sealhouse
+"${hack}/replace-promote.sh" --check "${t}/carry.lock" >"${t}/out" 2>&1 || fail "--check refused a pin under the old org: $(cat "${t}/out")"
 pin_lane "${op}" secure-sign-pqc-operator main "${new_pin}"
 state '{"upstream_pulls": {}}'
 promote_ref=replaces/promote-example.com-lib-v1.3.0
@@ -1145,10 +1149,10 @@ git -C "${tsa}" add -A
 git -C "${tsa}" commit -q -m vulnerable
 git -C "${tsa}" push -q "${t}/origin/timestamp-authority.git" rhtas/main
 bad="$(git -C "${tsa}" rev-parse HEAD)"
-crane append --insecure -f "${t}/layer.tar" -t "${registry}/sealhouse/tsa:rhtas-main-${bad:0:12}" >/dev/null 2>&1
+crane append --insecure -f "${t}/layer.tar" -t "${registry}/securesign-pqc/tsa:rhtas-main-${bad:0:12}" >/dev/null 2>&1
 state "$(jq -n --arg f "${file}" '{files: {($f): "TSA_IMAGE=old\n"}, pulls: []}')"
 reset_log
-expect_fail "${hack}/bump-pr.sh" timestamp-authority "${bad}" "${registry}/sealhouse/tsa@$(crane digest --insecure "${registry}/sealhouse/tsa:rhtas-main-${bad:0:12}")" rhtas/main
+expect_fail "${hack}/bump-pr.sh" timestamp-authority "${bad}" "${registry}/securesign-pqc/tsa@$(crane digest --insecure "${registry}/securesign-pqc/tsa:rhtas-main-${bad:0:12}")" rhtas/main
 grep -q '^fix available: GO-2099-0001' "${t}/out" || fail "the bump refusal does not name the finding"
 grep -q 'there is no bump until they are fixed' "${t}/out" || fail "the bump refusal"
 [ -z "$(calls POST /git/commits)" ] || fail "bumped to a vulnerable image"
@@ -1160,7 +1164,7 @@ pin_image() {
   local ref env=()
   [ -z "${5:-}" ] || env=(--env "$5")
   ref="$(crane mutate --insecure -l "version=$3" -l "build-date=$4" "${env[@]}" -t "${registry}/$1:$2" \
-    "${registry}/sealhouse/tsa:rhtas-main-${commit:0:12}" 2>/dev/null)"
+    "${registry}/securesign-pqc/tsa:rhtas-main-${commit:0:12}" 2>/dev/null)"
   echo "${registry}/$1:$2@${ref#*@}"
 }
 # run_watch IMAGES WATCHES [ARG] runs watch.sh on those two locks.
@@ -1322,7 +1326,7 @@ grep -q 'ci takes it from' "${t}/young.err" || fail "vuln-fix does not say when 
 printf 'DAYS=100000\n' >"${SEALHOUSE_VULNS}"
 state "$(jq -n --arg f "${file}" '{files: {($f): "TSA_IMAGE=old\n"}, pulls: []}')"
 reset_log
-"${hack}/bump-pr.sh" timestamp-authority "${bad}" "${registry}/sealhouse/tsa@$(crane digest --insecure "${registry}/sealhouse/tsa:rhtas-main-${bad:0:12}")" rhtas/main >/dev/null 2>&1 ||
+"${hack}/bump-pr.sh" timestamp-authority "${bad}" "${registry}/securesign-pqc/tsa@$(crane digest --insecure "${registry}/securesign-pqc/tsa:rhtas-main-${bad:0:12}")" rhtas/main >/dev/null 2>&1 ||
   fail "bump-pr refused a vulnerability whose fix is still baking"
 calls POST 'operator/pulls$' | grep -q . || fail "no bump while the fix bakes"
 printf 'HI_GO_BUILDER none the Go rule alone\n' >"${w}/go-only"
@@ -1473,9 +1477,9 @@ ci wf-b.yaml: started for 2026-11-23T10:00Z
 ci wf-c.yaml: started for 2026-11-22T23:45Z
 secure-sign-pqc-operator res.yaml: started for 2026-11-23T09:45Z" ] || fail "timer: $(cat "${t}/timer.out")"
 [ "$(calls POST /dispatches | jq -cS '[.path, .auth, .body]' | sort)" = "$(printf '%s\n' \
-  '["/repos/sealhouse/ci/actions/workflows/wf-b.yaml/dispatches","Bearer ci-token",{"inputs":{"timer":"timer 2026-11-23T10:00Z","x":"1"},"ref":"main"}]' \
-  '["/repos/sealhouse/ci/actions/workflows/wf-c.yaml/dispatches","Bearer ci-token",{"inputs":{"timer":"timer 2026-11-22T23:45Z"},"ref":"main"}]' \
-  '["/repos/sealhouse/secure-sign-pqc-operator/actions/workflows/res.yaml/dispatches","Bearer installation-token",{"inputs":{"long":"true","timer":"timer 2026-11-23T09:45Z"},"ref":"main"}]')" ] ||
+  '["/repos/securesign-pqc/ci/actions/workflows/wf-b.yaml/dispatches","Bearer ci-token",{"inputs":{"timer":"timer 2026-11-23T10:00Z","x":"1"},"ref":"main"}]' \
+  '["/repos/securesign-pqc/ci/actions/workflows/wf-c.yaml/dispatches","Bearer ci-token",{"inputs":{"timer":"timer 2026-11-22T23:45Z"},"ref":"main"}]' \
+  '["/repos/securesign-pqc/secure-sign-pqc-operator/actions/workflows/res.yaml/dispatches","Bearer installation-token",{"inputs":{"long":"true","timer":"timer 2026-11-23T09:45Z"},"ref":"main"}]')" ] ||
   fail "timer dispatches: $(calls POST /dispatches | jq -cS '[.path, .auth, .body]')"
 calls GET 'wf-a.yaml/runs' | jq -e '.path | test("event=workflow_dispatch&created=%3E%3D2026-11-23T08:45:00Z")' >/dev/null || fail "timer lists runs since the time"
 calls POST access_tokens | jq -e '.body == {permissions: {actions: "write"}, repositories: ["secure-sign-pqc-operator"]}' >/dev/null || fail "timer token scope"
@@ -1490,7 +1494,7 @@ calls POST /dispatches | jq -se 'length > 0 and all(.path | test("wf-d.yaml"))' 
 state '{"fail_paths": []}'
 state '{"fail_once_paths": ["wf-once.yaml/dispatches"]}'
 reset_log
-GH_TOKEN=ci-token bash -c 'source "$1/github.sh"; gh_api POST /repos/sealhouse/ci/actions/workflows/wf-once.yaml/dispatches "{\"ref\": \"main\"}"' _ "${hack}" >/dev/null ||
+GH_TOKEN=ci-token bash -c 'source "$1/github.sh"; gh_api POST /repos/securesign-pqc/ci/actions/workflows/wf-once.yaml/dispatches "{\"ref\": \"main\"}"' _ "${hack}" >/dev/null ||
   fail "a one-off 502 was not retried"
 [ "$(calls POST wf-once.yaml/dispatches | wc -l)" -eq 2 ] || fail "dispatch calls: $(calls POST wf-once.yaml/dispatches)"
 ok "a one-off server error is retried"
@@ -1498,17 +1502,17 @@ ok "a one-off server error is retried"
 gh() { GH_TOKEN=ci-token bash -c 'source "$1/github.sh"; shift; "$@"' _ "${hack}" "$@"; }
 state '{"fail_paths": ["/git/refs$"]}'
 reset_log
-gh gh_branch sealhouse/ci bump/x "$(printf 'd%.0s' {1..40})" || fail "gh_branch did not move a branch left behind"
+gh gh_branch securesign-pqc/ci bump/x "$(printf 'd%.0s' {1..40})" || fail "gh_branch did not move a branch left behind"
 calls PATCH 'git/refs/heads/bump/x$' | jq -e '.body.force == true' >/dev/null || fail "gh_branch PATCH: $(calls PATCH git/refs)"
 state '{"fail_paths": ["/git/refs$", "/git/refs/heads/bump/x$"]}'
-! gh gh_branch sealhouse/ci bump/x "$(printf 'd%.0s' {1..40})" 2>/dev/null || fail "gh_branch passed when it could neither create nor move"
+! gh gh_branch securesign-pqc/ci bump/x "$(printf 'd%.0s' {1..40})" 2>/dev/null || fail "gh_branch passed when it could neither create nor move"
 ok "gh_branch moves a branch an earlier run left, and fails when it can do neither"
 
 state '{"fail_paths": ["/pulls$"], "pulls": [{"number": 7, "base": {"ref": "main"}, "head": {"ref": "bump/x"}}]}'
-[ "$(jq -n '{title: "t", head: "bump/x", base: "main"}' | gh gh_pr sealhouse/ci | jq .number)" = 7 ] || fail "gh_pr did not return the open PR"
-! jq -n '{title: "t", head: "bump/y", base: "main"}' | gh gh_pr sealhouse/ci >/dev/null 2>&1 || fail "gh_pr passed with no PR"
+[ "$(jq -n '{title: "t", head: "bump/x", base: "main"}' | gh gh_pr securesign-pqc/ci | jq .number)" = 7 ] || fail "gh_pr did not return the open PR"
+! jq -n '{title: "t", head: "bump/y", base: "main"}' | gh gh_pr securesign-pqc/ci >/dev/null 2>&1 || fail "gh_pr passed with no PR"
 state '{"fail_paths": [], "pulls": []}'
-[ "$(jq -n '{title: "t", head: "bump/z", base: "main"}' | gh gh_pr sealhouse/ci | jq .number)" = 100 ] || fail "gh_pr did not open a PR"
+[ "$(jq -n '{title: "t", head: "bump/z", base: "main"}' | gh gh_pr securesign-pqc/ci | jq .number)" = 100 ] || fail "gh_pr did not open a PR"
 ok "gh_pr opens a PR, or returns the one an earlier run left open, and fails when there is neither"
 unset SEALHOUSE_SCHEDULE
 reset_log
@@ -1525,7 +1529,7 @@ reset_log
 GH_TOKEN=ci-token GITHUB_RUN_ID=5 TIMER_CHAINED=true TIMER_NOW=2026-11-23T10:10:00Z "${hack}/timer-next.sh" >"${t}/next.out"
 grep -qx 'timer: next link started' "${t}/next.out" || fail "timer-next: $(cat "${t}/next.out")"
 [ "$(calls POST /dispatches | jq -cS '[.path, .auth, .body]')" = \
-  '["/repos/sealhouse/ci/actions/workflows/sealhouse-timer.yaml/dispatches","Bearer ci-token",{"inputs":{"chained":"true"},"ref":"main"}]' ] ||
+  '["/repos/securesign-pqc/ci/actions/workflows/sealhouse-timer.yaml/dispatches","Bearer ci-token",{"inputs":{"chained":"true"},"ref":"main"}]' ] ||
   fail "timer-next dispatch: $(calls POST /dispatches)"
 calls GET 'sealhouse-timer.yaml/runs' | jq -e '.path | test("created=%3E%3D2026-11-22T10:10:00Z")' >/dev/null || fail "timer-next lists the last day's runs"
 for s in queued waiting; do

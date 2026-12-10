@@ -62,7 +62,7 @@ class H(BaseHTTPRequestHandler):
         for pattern in state.get("fail_paths", []):
             if re.search(pattern, path):
                 return self.reply(502, {"message": "Server Error"})
-        if p == "/orgs/sealhouse/installation":
+        if p == "/orgs/securesign-pqc/installation":
             return self.reply(200, {"id": 7})
         if p == "/app/installations/7/access_tokens":
             return self.reply(201, {"token": "installation-token"})
