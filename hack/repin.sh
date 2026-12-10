@@ -75,8 +75,8 @@ if [ "${#specs[@]}" -eq 0 ]; then
   exit 0
 fi
 new="$(gh_commit "${full}" "${base}" "${headline}${body:+$'\n\n'${body}}" "${specs[@]}")"
-jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
-pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" '{title: $t, head: $h, base: $b}' | gh_api POST "/repos/${full}/pulls" -)"
+gh_branch "${full}" "${name}" "${new}"
+pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" '{title: $t, head: $h, base: $b}' | gh_pr "${full}")"
 # The squash must keep the trailer, or a sync would not regenerate the pin.
 gh_graphql "mutation(\$id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: \$id, mergeMethod: SQUASH, commitHeadline: \"${headline}\", commitBody: \"${body}\"}) { clientMutationId } }" \
   "$(jq -r .node_id <<<"${pr}")"

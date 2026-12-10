@@ -45,8 +45,8 @@ consumer() {
   fi
   message="${headline}${body:+$'\n\n'${body}}"
   new="$(gh_commit "${full}" "${base}" "${message}" "${specs[@]}")"
-  jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
-  pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" '{title: $t, head: $h, base: $b}' | gh_api POST "/repos/${full}/pulls" -)"
+  gh_branch "${full}" "${name}" "${new}"
+  pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" '{title: $t, head: $h, base: $b}' | gh_pr "${full}")"
   gh_graphql "mutation(\$id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: \$id, mergeMethod: SQUASH, commitHeadline: \"${headline//\"/\\\"}\", commitBody: \"${body}\"}) { clientMutationId } }" \
     "$(jq -r .node_id <<<"${pr}")"
   echo "${repo}: PR $(jq -r .number <<<"${pr}"): ${name}"

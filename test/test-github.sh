@@ -2,6 +2,8 @@
 # Runs ci's GitHub scripts against real git repos, a real registry and a fake API.
 set -euo pipefail
 unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
+# Quick retries: the fake fails some paths on purpose.
+export SEALHOUSE_API_RETRY="--retry 2 --retry-delay 1"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091
@@ -197,6 +199,13 @@ ok "bump-update tries a PR that failed only at Replaces again once main has merg
 sed -n '/^  hand-off:/,/^    runs-on:/p' "${hack}/../.github/workflows/pr.yaml" | grep -qF "!cancelled() && needs.pr.result == 'success' &&" ||
   fail "the hand-off is skipped whenever a caller runs no e2e, without its own status check on pr"
 ok "the PR lane hands off a green PR whether or not its caller runs e2e"
+
+merge_yaml="${hack}/../.github/workflows/merge.yaml"
+asking="$(awk '/^  [a-z-]+:$/ { job = $1 } /request-lane\.sh/ { print job }' "${merge_yaml}" | sort -u | tr '\n' ' ')"
+[ "${asking}" = "hand-off: promote-hand-off: " ] || fail "jobs that ask for the next lane: ${asking}"
+sed -n '/^  hand-off:/,/^    runs-on:/p' "${merge_yaml}" | grep -qx '    needs: merge' || fail "hand-off does not follow merge"
+sed -n '/^  promote-hand-off:/,/^    runs-on:/p' "${merge_yaml}" | grep -qx '    needs: \[publish, promote\]' || fail "promote-hand-off does not follow promote"
+ok "the merge lane asks for the next lane only from hand-off jobs, so a failed one re-runs alone"
 
 update_with "{\"sha1\": ${green}, \"sha2\": ${green}}" '{"ci-pin/bbb": 1}'
 calls PUT 'pulls/2/update-branch$' | grep -q . || fail "a current green PR blocked the next"
@@ -648,6 +657,11 @@ calls POST /git/trees | jq -e '[.body.tree[].path] == ["alpha/catalog.json", "al
 calls POST /git/commits | jq -e --arg m "alpha: ${csv}" '.body.message == $m and (.body | has("author") | not)' >/dev/null || fail "catalog commit"
 calls PATCH 'pqc-catalog/git/refs/heads/main$' | jq -e '.body.force == false' >/dev/null || fail "catalog ref"
 ok "record-catalog refuses anything but the promoted alpha, then records it"
+state "$(jq -n --arg c "${catalog}" --arg v "${csv}" '{files: {"alpha/head.env": "CATALOG_IMAGE=\($c)\nCSV=\($v)\n"}}')"
+reset_log
+"${hack}/record-catalog.sh" "$(head_env "${catalog}" "${csv}" secure-sign-pqc-operator.v2.0.0-alpha.2)" >"${t}/out" 2>&1 || fail "a repeated record: $(cat "${t}/out")"
+grep -q "already records ${csv}" "${t}/out" && [ -z "$(calls POST /git/commits)" ] || fail "a repeated record committed again"
+ok "record-catalog passes, committing nothing, when the catalog already records the head"
 
 # At an upgrade boundary the head replaces nothing; BASE_CSV names the head it
 # was published against.
@@ -1474,6 +1488,28 @@ GH_TOKEN=ci-token TIMER_NOW=2026-11-23T10:10:00Z expect_fail "${hack}/timer.sh"
 grep -q 'bad time 8:45' "${t}/out" && grep -q 'bad time 08:40' "${t}/out" && grep -q 'wf-d.yaml: cannot start it' "${t}/out" || fail "timer failures: $(cat "${t}/out")"
 calls POST /dispatches | jq -se 'length > 0 and all(.path | test("wf-d.yaml"))' >/dev/null || fail "a bad row stopped the next one"
 state '{"fail_paths": []}'
+state '{"fail_once_paths": ["wf-once.yaml/dispatches"]}'
+reset_log
+GH_TOKEN=ci-token bash -c 'source "$1/github.sh"; gh_api POST /repos/sealhouse/ci/actions/workflows/wf-once.yaml/dispatches "{\"ref\": \"main\"}"' _ "${hack}" >/dev/null ||
+  fail "a one-off 502 was not retried"
+[ "$(calls POST wf-once.yaml/dispatches | wc -l)" -eq 2 ] || fail "dispatch calls: $(calls POST wf-once.yaml/dispatches)"
+ok "a one-off server error is retried"
+
+gh() { GH_TOKEN=ci-token bash -c 'source "$1/github.sh"; shift; "$@"' _ "${hack}" "$@"; }
+state '{"fail_paths": ["/git/refs$"]}'
+reset_log
+gh gh_branch sealhouse/ci bump/x "$(printf 'd%.0s' {1..40})" || fail "gh_branch did not move a branch left behind"
+calls PATCH 'git/refs/heads/bump/x$' | jq -e '.body.force == true' >/dev/null || fail "gh_branch PATCH: $(calls PATCH git/refs)"
+state '{"fail_paths": ["/git/refs$", "/git/refs/heads/bump/x$"]}'
+! gh gh_branch sealhouse/ci bump/x "$(printf 'd%.0s' {1..40})" 2>/dev/null || fail "gh_branch passed when it could neither create nor move"
+ok "gh_branch moves a branch an earlier run left, and fails when it can do neither"
+
+state '{"fail_paths": ["/pulls$"], "pulls": [{"number": 7, "base": {"ref": "main"}, "head": {"ref": "bump/x"}}]}'
+[ "$(jq -n '{title: "t", head: "bump/x", base: "main"}' | gh gh_pr sealhouse/ci | jq .number)" = 7 ] || fail "gh_pr did not return the open PR"
+! jq -n '{title: "t", head: "bump/y", base: "main"}' | gh gh_pr sealhouse/ci >/dev/null 2>&1 || fail "gh_pr passed with no PR"
+state '{"fail_paths": [], "pulls": []}'
+[ "$(jq -n '{title: "t", head: "bump/z", base: "main"}' | gh gh_pr sealhouse/ci | jq .number)" = 100 ] || fail "gh_pr did not open a PR"
+ok "gh_pr opens a PR, or returns the one an earlier run left open, and fails when there is neither"
 unset SEALHOUSE_SCHEDULE
 reset_log
 GH_TOKEN=ci-token TIMER_NOW=2026-11-23T10:10:00Z "${hack}/timer.sh" >/dev/null || fail "timer refused schedule.lock"

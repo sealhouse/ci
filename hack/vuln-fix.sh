@@ -113,9 +113,9 @@ else
 fi
 message="${headline}${body:+$'\n\n'${body}}"
 new="$(gh_commit "${full}" "${base}" "${message}" "${specs[@]}")"
-jq -n --arg r "refs/heads/${name}" --arg s "${new}" '{ref: $r, sha: $s}' | gh_api POST "/repos/${full}/git/refs" - >/dev/null
+gh_branch "${full}" "${name}" "${new}"
 pr="$(jq -n --arg t "${headline}" --arg h "${name}" --arg b "${base}" --arg d "$(sed 's/^\([^ ]*\) /- `\1`: /' <<<"${gets}")" \
-  '{title: $t, head: $h, base: $b, body: $d}' | gh_api POST "/repos/${full}/pulls" -)"
+  '{title: $t, head: $h, base: $b, body: $d}' | gh_pr "${full}")"
 # The squash keeps the trailers, which a sync needs to regenerate the carry.
 gh_graphql "mutation(\$id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: \$id, mergeMethod: SQUASH, commitHeadline: $(jq -n --arg s "${headline}" '$s'), commitBody: $(jq -n --arg s "${body}" '$s')}) { clientMutationId } }" \
   "$(jq -r .node_id <<<"${pr}")"
