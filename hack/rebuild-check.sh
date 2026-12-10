@@ -25,7 +25,7 @@ image="$(sed -n 's/^IMAGE=//p' "${tree}/.sealhouse/build.env")"
 crane_args=()
 case "${published}" in localhost:*) crane_args=(--insecure) ;; esac
 # The merge lane's describe, which tags the sync has pushed since would change. It must still describe HEAD.
-version="$(crane config "${crane_args[@]}" "${published}/sealhouse/${image}@${pushed}" | jq -r '.config.Labels["org.opencontainers.image.version"] // ""')"
+version="$(crane config "${crane_args[@]}" "${published}/${gh_org}/${image}@${pushed}" | jq -r '.config.Labels["org.opencontainers.image.version"] // ""')"
 describes_head() {
   if [[ "$1" =~ ^(.+)-([0-9]+)-g([0-9a-f]+)$ ]]; then
     [[ "${sha}" == "${BASH_REMATCH[3]}"* ]] &&

@@ -7,6 +7,8 @@ set -euo pipefail
 site="${1%/}"
 max="${REPORT_MAX_AGE:-36}"
 work="$(mktemp -d)"
+# shellcheck source=hack/org.sh
+source "$(dirname "$0")/org.sh"
 trap 'rm -rf "${work}"' EXIT
 
 curl -fsS --retry 3 -o "${work}/served.json" "${site}/data/rollup.json"
@@ -16,7 +18,7 @@ now="$(date -u -d "${REPORT_FRESH_NOW:-now}" +%s)"
 age=$(( (now - $(date -u -d "${last}" +%s)) / 3600 ))
 [ "${age}" -le "${max}" ] || { echo "the last good report was collected ${last}, ${age} hours ago" >&2; exit 1; }
 
-git clone -q --depth 1 -b main "${REPORT_GIT:-https://github.com}/${SEALHOUSE_ORG:-sealhouse}/reports.git" "${work}/reports"
+git clone -q --depth 1 -b main "${REPORT_GIT:-https://github.com}/${gh_org}/reports.git" "${work}/reports"
 cmp -s "${work}/served.json" "${work}/reports/data/rollup.json" ||
   { echo "${site} serves a rollup that differs from reports' main: the Pages deploy is behind" >&2; exit 1; }
 echo "the report was collected ${last}, ${age} hours ago, and the site serves it"

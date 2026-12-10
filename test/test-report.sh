@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the report scripts against real git repos with set commit times, a real registry and a fake API.
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091

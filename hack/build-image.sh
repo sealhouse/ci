@@ -28,7 +28,7 @@ if [ -n "${VERSION_VAR:-}" ]; then
   ldflags="${ldflags:+${ldflags} }-X ${VERSION_VAR}=${version}"
 fi
 
-ref="${registry}/sealhouse/${IMAGE}:${tag}"
+ref="${registry}/${gh_org}/${IMAGE}:${tag}"
 cache=()
 if [ "${BUILD_NO_CACHE:-}" = 1 ]; then cache=(--no-cache); fi
 docker build "${cache[@]}" -f "${repo}/${CONTAINERFILE}" \
@@ -48,5 +48,5 @@ docker push "${ref}" >&2
 insecure=()
 case "${registry}" in localhost:*) insecure=(--insecure) ;; esac
 digest="$(crane digest "${insecure[@]}" "${ref}")"
-"${root}/hack/sign-image.sh" "${registry}/sealhouse/${IMAGE}@${digest}"
+"${root}/hack/sign-image.sh" "${registry}/${gh_org}/${IMAGE}@${digest}"
 echo "${IMAGE}@${digest}"

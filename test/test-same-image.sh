@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-same-image.sh
 set -euo pipefail
+unset GITHUB_REPOSITORY_OWNER SEALHOUSE_ORG
 
 ci_root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091
@@ -27,7 +28,7 @@ until crane catalog --insecure "${REGISTRY_HOST}" >/dev/null 2>&1; do sleep 0.2;
 # A ci repo: the scripts under test, then a commit that changes no image input and one that changes the base images.
 ci="${t}/ci"
 mkdir -p "${ci}/hack"
-cp "${ci_root}/hack/same-image.sh" "${ci_root}/hack/last-image.sh" "${ci_root}/hack/lib.sh" "${ci_root}/hack/build-image.sh" "${ci}/hack/"
+cp "${ci_root}/hack/same-image.sh" "${ci_root}/hack/last-image.sh" "${ci_root}/hack/lib.sh" "${ci_root}/hack/org.sh" "${ci_root}/hack/build-image.sh" "${ci}/hack/"
 echo 'HI_CORE_RUNTIME=example.com/runtime@sha256:aaaa' >"${ci}/images.lock"
 echo ci >"${ci}/README.md"
 git -C "${ci}" init -q -b main

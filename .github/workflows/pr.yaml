@@ -52,7 +52,7 @@ jobs:
           ci="${SEALHOUSE_CI:-}"
           if [ -z "${ci}" ]; then
             ci="${RUNNER_TEMP}/ci"
-            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
             git -C "${ci}" checkout -q --detach "${CI_REF}"
           fi
           have="$(git -C "${ci}" rev-parse HEAD)"
@@ -145,7 +145,7 @@ jobs:
           ci="${SEALHOUSE_CI:-}"
           if [ -z "${ci}" ]; then
             ci="${RUNNER_TEMP}/ci"
-            git clone -q https://github.com/sealhouse/ci.git "${ci}"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
             git -C "${ci}" checkout -q --detach "${CI_REF}"
           fi
           have="$(git -C "${ci}" rev-parse HEAD)"
@@ -227,7 +227,7 @@ jobs:
             echo "::notice::the caller passes no dispatch App; the six-hourly runs pick this PR up"
             exit 0
           fi
-          git clone -q https://github.com/sealhouse/ci.git "${RUNNER_TEMP}/ci"
+          git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${RUNNER_TEMP}/ci"
           git -C "${RUNNER_TEMP}/ci" checkout -q --detach "${CI_REF}"
           if [ "${HEAD_REF}" = rhtas/sync ]; then
             "${RUNNER_TEMP}/ci/hack/request-lane.sh" sealhouse-sync.yaml finish=true

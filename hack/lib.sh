@@ -1,6 +1,8 @@
 # Shared helpers. Source, do not execute.
 
 ci_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=hack/org.sh
+source "${ci_root}/hack/org.sh"
 
 # Never ~/.kube/config.
 export KUBECONFIG="${KUBECONFIG:-${ci_root}/.state/kind.kubeconfig}"
@@ -49,7 +51,7 @@ replaces_inventory() {
   fi
   while read -r module fork version drop reason; do
     [ -n "${module}" ] || continue
-    if [ -z "${reason}" ] || [[ "${version}" != v*-rhtas.* ]] || [[ "${fork}" != github.com/sealhouse/* ]] ||
+    if [ -z "${reason}" ] || [[ "${version}" != v*-rhtas.* ]] || [[ "${fork}" != "github.com/${gh_org}/"* ]] ||
       [[ ! "${drop}" =~ ^(upstream\>=v[0-9]|upstream-pr=[0-9]+$|carry=[0-9]+$|promote=v[0-9]+\.[0-9]+\.[0-9]+$) ]]; then
       echo "replaces.lock: bad line: ${module} ${fork} ${version} ${drop} ${reason}" >&2
       return 1
@@ -112,9 +114,9 @@ carries_inventory() {
 # ci_pin CALLER WORKFLOW prints the ci commit CALLER pins WORKFLOW at.
 ci_pin() {
   local caller="$1" workflow="$2" ref pinned
-  ref="$(sed -nE "s#^ *uses: *sealhouse/ci/\\.github/workflows/${workflow//./\\.}@([0-9a-f]{40}) *(\\#.*)?\$#\\1#p" "${caller}")"
+  ref="$(sed -nE "s#^ *uses: *${ci_org}/ci/\\.github/workflows/${workflow//./\\.}@([0-9a-f]{40}) *(\\#.*)?\$#\\1#p" "${caller}")"
   pinned="$(sed -nE 's#^ *ci-ref: *([0-9a-f]{40}) *(\#.*)?$#\1#p' "${caller}")"
-  [ -n "${ref}" ] || { echo "$(basename "${caller}") must use sealhouse/ci/.github/workflows/${workflow}@<40-hex commit>" >&2; return 1; }
+  [ -n "${ref}" ] || { echo "$(basename "${caller}") must use ${ci_org}/ci/.github/workflows/${workflow}@<40-hex commit>" >&2; return 1; }
   [ "${ref}" = "${pinned}" ] || { echo "$(basename "${caller}") uses ci ${ref} but passes ci-ref ${pinned:-none}" >&2; return 1; }
   git -C "${ci_root}" cat-file -e "${ref}^{commit}" 2>/dev/null || { echo "ci has no commit ${ref}" >&2; return 1; }
   printf '%s\n' "${ref}"

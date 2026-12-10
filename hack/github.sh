@@ -1,7 +1,8 @@
 # GitHub API helpers. Source, do not execute.
 
 gh_api_url="${GITHUB_API_URL:-https://api.github.com}"
-gh_org="${SEALHOUSE_ORG:-sealhouse}"
+# shellcheck source=hack/org.sh
+source "$(dirname "${BASH_SOURCE[0]}")/org.sh"
 gh_review_team="${SEALHOUSE_REVIEW_TEAM:-maintainers}"
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
