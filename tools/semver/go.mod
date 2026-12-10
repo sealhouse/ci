@@ -1,4 +1,4 @@
-module github.com/sealhouse/ci/tools/semver
+module github.com/securesign-pqc/ci/tools/semver
 
 go 1.27
 

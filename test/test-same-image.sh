@@ -48,13 +48,13 @@ mkdir -p "${fork}/.sealhouse" "${fork}/.github/workflows"
 echo 'IMAGE=app' >"${fork}/.sealhouse/build.env"
 echo 'package main' >"${fork}/main.go"
 caller="${fork}/.github/workflows/sealhouse-merge.yaml"
-printf 'jobs:\n  merge:\n    uses: sealhouse/ci/.github/workflows/merge.yaml@%s\n    with:\n      ci-ref: %s\n' "${ci1}" "${ci1}" >"${caller}"
+printf 'jobs:\n  merge:\n    uses: securesign-pqc/ci/.github/workflows/merge.yaml@%s\n    with:\n      ci-ref: %s\n' "${ci1}" "${ci1}" >"${caller}"
 git -C "${fork}" init -q -b rhtas/main
 commit() { git -C "${fork}" add -A && git -C "${fork}" commit -q -m "$1" && git -C "${fork}" rev-parse HEAD; }
 pin() { "${ci_root}/hack/pin-ci.sh" "$1" "${caller}"; }
 push() { # COMMIT: what its merge lane pushes, tagged <branch>-<commit>
   tar -C "${fork}" -cf "${t}/layer.tar" main.go
-  crane append --insecure -f "${t}/layer.tar" -t "${REGISTRY_HOST}/sealhouse/app:rhtas-main-${1:0:12}" >/dev/null 2>&1
+  crane append --insecure -f "${t}/layer.tar" -t "${REGISTRY_HOST}/securesign-pqc/app:rhtas-main-${1:0:12}" >/dev/null 2>&1
 }
 f1="$(commit "source")"
 pin "${ci2}"

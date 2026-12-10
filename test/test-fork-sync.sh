@@ -22,7 +22,7 @@ gover="$(go env GOVERSION | sed -E 's/^go([0-9]+\.[0-9]+).*/\1/')"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The proxy: example.com/dep v1.0.0, v1.1.0, v1.2.0, example.com/other
-# v1.0.0, v1.1.0-rc.1, v1.1.0, and the fork release github.com/sealhouse/dep
+# v1.0.0, v1.1.0-rc.1, v1.1.0, and the fork release github.com/securesign-pqc/dep
 # v1.2.1-rhtas.1. publish SERVED VERSION [MODULE]: a fork release's go.mod
 # keeps its upstream path.
 publish() {
@@ -41,7 +41,7 @@ publish example.com/dep v1.2.0
 publish example.com/other v1.0.0
 publish example.com/other v1.1.0-rc.1
 publish example.com/other v1.1.0
-publish github.com/sealhouse/dep v1.2.1-rhtas.1 example.com/dep
+publish github.com/securesign-pqc/dep v1.2.1-rhtas.1 example.com/dep
 
 # Upstream: a module using example.com/dep v1.0.0.
 up="${t}/upstream"
@@ -123,7 +123,7 @@ echo "ok: a Go-Get carry stops a sync that cannot load the build list, and appli
 
 # 4. A Go-Replaces carry, with the inventory replacing example.com/dep.
 export SEALHOUSE_REPLACES="${t}/replaces.lock"
-echo 'example.com/dep github.com/sealhouse/dep v1.2.1-rhtas.1 upstream>=v1.2.1 GO-2026-0002' >"${SEALHOUSE_REPLACES}"
+echo 'example.com/dep github.com/securesign-pqc/dep v1.2.1-rhtas.1 upstream>=v1.2.1 GO-2026-0002' >"${SEALHOUSE_REPLACES}"
 git -C "${fork}" switch -q rhtas/main
 "${ci_root}/hack/apply-replaces.sh" "${fork}" 2>/dev/null
 git -C "${fork}" commit -q -am "UPSTREAM: <drop>: Replace modules as ci's replaces.lock asks
@@ -136,12 +136,12 @@ go -C "${up}" get example.com/other@v1.1.0 2>/dev/null
 git -C "${up}" commit -q -am "upstream: other v1.1.0"
 out="$("${sync}" "${fork}")"
 grep -q '^regenerated .*Replace modules' <<<"${out}" || fail "Go-Replaces carry not regenerated: ${out}"
-[ "$(replace_of rhtas/sync)" = github.com/sealhouse/dep@v1.2.1-rhtas.1 ] || fail "rhtas/sync replaces example.com/dep with '$(replace_of rhtas/sync)'"
+[ "$(replace_of rhtas/sync)" = github.com/securesign-pqc/dep@v1.2.1-rhtas.1 ] || fail "rhtas/sync replaces example.com/dep with '$(replace_of rhtas/sync)'"
 [ "$(version rhtas/sync example.com/other)" = v1.1.0 ] || fail "rhtas/sync lost upstream's example.com/other v1.1.0"
 "${sync}" --merge "${fork}" >/dev/null
 # A maintainer promotes dep to upstream v1.3.0 and the fork takes it; the sync replays the replaces carry first.
 publish example.com/dep v1.3.0
-echo 'example.com/dep github.com/sealhouse/dep v1.2.1-rhtas.1 promote=v1.3.0 GO-2026-0002' >"${SEALHOUSE_REPLACES}"
+echo 'example.com/dep github.com/securesign-pqc/dep v1.2.1-rhtas.1 promote=v1.3.0 GO-2026-0002' >"${SEALHOUSE_REPLACES}"
 git -C "${fork}" switch -q rhtas/main
 go mod edit -dropreplace=example.com/dep "${fork}/go.mod"
 go -C "${fork}" get example.com/dep@v1.3.0 2>/dev/null
@@ -225,7 +225,7 @@ git -C "${fork}" switch -q rhtas/main
 caller=.github/workflows/sealhouse-pr.yaml
 a="$(printf 'a%.0s' {1..40})" b="$(printf 'b%.0s' {1..40})" c="$(printf 'c%.0s' {1..40})"
 mkdir -p "${fork}/.github/workflows"
-printf 'uses: sealhouse/ci/.github/workflows/pr.yaml@%s\nwith:\n  ci-ref: %s\n' "${a}" "${a}" >"${fork}/${caller}"
+printf 'uses: securesign-pqc/ci/.github/workflows/pr.yaml@%s\nwith:\n  ci-ref: %s\n' "${a}" "${a}" >"${fork}/${caller}"
 git -C "${fork}" add -A
 git -C "${fork}" commit -q -m "UPSTREAM: <carry>: callers"
 for pin in "${b}" "${c}"; do
@@ -302,7 +302,7 @@ git -C "${up}" commit -q --allow-empty -m "upstream: after the secrets"
 out="$("${sync}" "${fork}" 2>&1)" || fail "a carry written against a dropped pin stopped the sync: ${out}"
 grep -q "^dropped .*Pin ci ${d:0:12} (a later pin replaces it)" <<<"${out}" || fail "the pin the carry was written against not dropped: ${out}"
 grep -q "^replayed .*dispatch secrets (written against ci ${d:0:12}, replayed against ${a:0:12})" <<<"${out}" || fail "the repinned replay not reported: ${out}"
-printf 'uses: sealhouse/ci/.github/workflows/pr.yaml@%s\nwith:\n  ci-ref: %s\nsecrets:\n  dispatch-app-id: id\n' "${e}" "${e}" |
+printf 'uses: securesign-pqc/ci/.github/workflows/pr.yaml@%s\nwith:\n  ci-ref: %s\nsecrets:\n  dispatch-app-id: id\n' "${e}" "${e}" |
   cmp -s - <(git -C "${fork}" show "rhtas/sync:${caller}") || fail "unexpected caller: $(git -C "${fork}" show "rhtas/sync:${caller}")"
 carry="$(git -C "${fork}" log --format=%H --grep='^UPSTREAM: <carry>: dispatch secrets$' rhtas/main..rhtas/sync)"
 [ "$(git -C "${fork}" diff --numstat "${carry}^" "${carry}")" = "2	0	${caller}" ] || fail "the replayed carry is more than its change: $(git -C "${fork}" show "${carry}")"

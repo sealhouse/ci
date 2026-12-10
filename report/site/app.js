@@ -1,7 +1,7 @@
 "use strict";
 
 // Pages serves the site at <org>.github.io.
-const ORG = `https://github.com/${location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "sealhouse"}`;
+const ORG = `https://github.com/${location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "securesign-pqc"}`;
 const STAGES = [
   ["upstream_to_sync", "Upstream to synced", "--s1"],
   ["sync_to_image", "Synced to image built", "--s2"],
