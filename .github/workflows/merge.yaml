@@ -31,6 +31,18 @@ on:
         description: how many minors' upgrade tests run at once
         type: number
         default: 4
+      test:
+        description: the PR lane's unit test target; with build and lint, run on the merged commit to fill the Go cache PRs restore
+        type: string
+        default: ''
+      build:
+        description: the PR lane's packages to go build, for the Go cache
+        type: string
+        default: ''
+      lint:
+        description: the PR lane's lint target, for the Go cache
+        type: string
+        default: ''
     secrets:
       dispatch-app-id:
         required: false
@@ -162,6 +174,90 @@ jobs:
           [ -f "${CATALOG_REPO:-}/alpha/head.env" ] || exit 0
           echo "bump-update=true" >>"${GITHUB_OUTPUT}"
           [ -n "${PUBLISH_SKIPPED:-}" ] || echo "head-env=$(base64 -w0 "${CATALOG_REPO}/alpha/head.env")" >>"${GITHUB_OUTPUT}"
+
+      # setup-envtest installs read-only.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # Runs the PR lane's targets on the merged commit and saves the Go cache they fill, the only save: PRs restore from
+  # their base branch. It only fills the cache, so its failures leave the merge green.
+  warm:
+    if: inputs.test != '' || inputs.build != '' || inputs.lint != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: {}
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      SHA: ${{ github.event.after }}
+      HEAD_REPO: https://github.com/${{ github.repository }}.git
+      KUBECONFIG: ''
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: |
+          set -euo pipefail
+          [ -n "${SHA}" ] && [ "${SHA}" != 0000000000000000000000000000000000000000 ] || { echo "the push event names no commit" >&2; exit 1; }
+          "${CI_DIR}/hack/checkout.sh" "${SHA}"
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Go cache
+        id: go-cache
+        run: '"${CI_DIR}/hack/go-cache.sh" >>"${GITHUB_OUTPUT}"'
+
+      - name: Restore Go cache
+        if: steps.go-cache.outputs.enabled == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}
+          restore-keys: ${{ steps.go-cache.outputs.restore-keys }}
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh" cosign kind crane govulncheck
+
+      - name: Build
+        if: inputs.build != ''
+        continue-on-error: true
+        run: go build ${{ inputs.build }}
+
+      - name: Unit tests
+        if: inputs.test != ''
+        continue-on-error: true
+        run: make "${{ inputs.test }}"
+
+      - name: Vulnerabilities
+        continue-on-error: true
+        run: '"${CI_DIR}/hack/vulncheck.sh" .'
+
+      - name: Lint
+        if: inputs.lint != ''
+        continue-on-error: true
+        run: make "${{ inputs.lint }}"
+
+      - name: Save Go cache
+        if: steps.go-cache.outputs.enabled == 'true' && !cancelled()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}
 
       # setup-envtest installs read-only.
       - name: Workspace removable
