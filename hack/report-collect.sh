@@ -157,7 +157,7 @@ catalog="${work}/pqc-catalog" op="${work}/${operator}"
 head_env() { git -C "${catalog}" show "$1:alpha/head.env" | sed -n "s/^$2=//p"; }
 bump_re='^Bump the .* image to ([^ ]+) [^ ]+ ([0-9a-f]{12})'
 : >"${j}/alphas"
-mapfile -t alpha_commits < <(git -C "${catalog}" log --format='%H %ct' main -- alpha/head.env)
+mapfile -t alpha_commits < <(git -C "${catalog}" log --diff-filter=d --format='%H %ct' main -- alpha/head.env)
 for i in "${!alpha_commits[@]}"; do
   read -r c t <<<"${alpha_commits[i]}"
   at="$(utc "${t}")"
