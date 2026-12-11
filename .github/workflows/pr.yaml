@@ -83,13 +83,26 @@ jobs:
       - name: Go
         run: '"${CI_DIR}/hack/install-go.sh"'
 
+      - name: Go cache
+        id: go-cache
+        run: '"${CI_DIR}/hack/go-cache.sh" >>"${GITHUB_OUTPUT}"'
+
+      # PRs only restore; the merge lane's warm job saves, so no PR writes a cache another run reads.
+      - name: Restore Go cache
+        if: steps.go-cache.outputs.enabled == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}
+          restore-keys: ${{ steps.go-cache.outputs.restore-keys }}
+
       - name: Toolchain
         run: |
           set -euo pipefail
           go version
           docker version --format 'docker {{.Server.Version}}'
           echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
-          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh" cosign kind crane
 
       - name: Build
         if: inputs.build != ''
@@ -101,15 +114,6 @@ jobs:
 
       - name: Replaces
         run: '"${CI_DIR}/hack/check-replaces.sh" .'
-
-      # Reports only; releases gate on findings.
-      - name: Vulnerabilities
-        continue-on-error: true
-        run: '"${CI_DIR}/hack/vulncheck.sh" .'
-
-      - name: Lint
-        if: inputs.lint != ''
-        run: make "${{ inputs.lint }}"
 
       - name: Image
         if: inputs.image
@@ -125,6 +129,76 @@ jobs:
           fi
 
       # setup-envtest installs read-only.
+      - name: Workspace removable
+        if: always()
+        run: chmod -R u+w .
+
+  # The vulnerability scan and linters, on their own runner alongside the unit tests.
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI_REF: ${{ inputs.ci-ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}
+      KUBECONFIG: ''
+    steps:
+      - name: CI scripts
+        run: |
+          set -euo pipefail
+          ci="${SEALHOUSE_CI:-}"
+          if [ -z "${ci}" ]; then
+            ci="${RUNNER_TEMP}/ci"
+            git clone -q "https://github.com/${GITHUB_REPOSITORY_OWNER}/ci.git" "${ci}"
+            git -C "${ci}" checkout -q --detach "${CI_REF}"
+          fi
+          have="$(git -C "${ci}" rev-parse HEAD)"
+          [ "${have}" = "${CI_REF}" ] || { echo "ci is at ${have}, the caller pins ${CI_REF}" >&2; exit 1; }
+          echo "CI_DIR=${ci}" >>"${GITHUB_ENV}"
+
+      - name: Checkout
+        run: '"${CI_DIR}/hack/checkout.sh" "${HEAD_SHA}"'
+
+      - name: Go
+        run: '"${CI_DIR}/hack/install-go.sh"'
+
+      - name: Go cache
+        id: go-cache
+        run: '"${CI_DIR}/hack/go-cache.sh" >>"${GITHUB_OUTPUT}"'
+
+      # PRs only restore; the merge lane's warm job saves, so no PR writes a cache another run reads.
+      - name: Restore Go cache
+        if: steps.go-cache.outputs.enabled == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}
+          restore-keys: ${{ steps.go-cache.outputs.restore-keys }}
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          echo "$(go env GOPATH)/bin" >>"${GITHUB_PATH}"
+          PATH="$(go env GOPATH)/bin:${PATH}" "${CI_DIR}/hack/tools.sh" govulncheck
+
+      # Reports only; releases gate on findings.
+      - name: Vulnerabilities
+        continue-on-error: true
+        run: '"${CI_DIR}/hack/vulncheck.sh" .'
+
+      - name: Lint
+        if: inputs.lint != ''
+        run: make "${{ inputs.lint }}"
+
+      - name: Tree unchanged
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short >&2
+            git diff >&2
+            exit 1
+          fi
+
       - name: Workspace removable
         if: always()
         run: chmod -R u+w .
@@ -159,6 +233,19 @@ jobs:
       - name: Go
         run: '"${CI_DIR}/hack/install-go.sh"'
 
+      - name: Go cache
+        id: go-cache
+        run: '"${CI_DIR}/hack/go-cache.sh" >>"${GITHUB_OUTPUT}"'
+
+      # PRs only restore; the merge lane's warm job saves, so no PR writes a cache another run reads.
+      - name: Restore Go cache
+        if: steps.go-cache.outputs.enabled == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}
+          restore-keys: ${{ steps.go-cache.outputs.restore-keys }}
+
       - name: Toolchain
         run: |
           set -euo pipefail
@@ -184,9 +271,9 @@ jobs:
         if: always()
         run: chmod -R u+w .
 
-  # The check the rulesets require: the checks passed, and the e2e tests too where the caller has them.
+  # The check the rulesets require: the checks and static jobs passed, and the e2e tests too where the caller has them.
   pr:
-    needs: [checks, e2e]
+    needs: [checks, static, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -194,14 +281,15 @@ jobs:
       - name: Checks and e2e
         env:
           CHECKS: ${{ needs.checks.result }}
+          STATIC: ${{ needs.static.result }}
           E2E: ${{ needs.e2e.result }}
           WANT_E2E: ${{ inputs.e2e != '' }}
         run: |
           set -euo pipefail
           want=success
           [ "${WANT_E2E}" = true ] || want=skipped
-          echo "checks: ${CHECKS}; e2e: ${E2E}"
-          [ "${CHECKS}" = success ] && [ "${E2E}" = "${want}" ]
+          echo "checks: ${CHECKS}; static: ${STATIC}; e2e: ${E2E}"
+          [ "${CHECKS}" = success ] && [ "${STATIC}" = success ] && [ "${E2E}" = "${want}" ]
 
   # Its own job, so the dispatch key never shares a runner with the PR's code.
   hand-off:
