@@ -338,3 +338,18 @@ date	repo	osv	module	version	fixed	due
 2026-12-10T08:45:32Z	sigstore-go					
 2026-12-10T08:45:32Z	timestamp-authority					
 2026-12-10T08:45:32Z	secure-sign-pqc-operator					
+2026-12-11T02:36:38Z	cosign	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	dex	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	dex	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	fulcio	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	go-oidc					
+2026-12-11T02:36:38Z	go-tuf					
+2026-12-11T02:36:38Z	protobuf-specs					
+2026-12-11T02:36:38Z	rekor-tiles	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	sigstore	GO-2026-7051	golang.org/x/net	v0.62.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	sigstore	GO-2026-7051	golang.org/x/net	v0.62.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	sigstore	GO-2026-7051	golang.org/x/net	v0.62.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	sigstore-go	GO-2026-7051	golang.org/x/net	v0.62.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	sigstore-go	GO-2026-7051	golang.org/x/net	v0.62.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	timestamp-authority	GO-2026-7051	golang.org/x/net	v0.63.0	v0.64.0	2026-12-15
+2026-12-11T02:36:38Z	secure-sign-pqc-operator	GO-2026-7051	golang.org/x/net	v0.61.0	v0.64.0	2026-12-15
