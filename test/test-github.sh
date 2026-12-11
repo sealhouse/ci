@@ -297,6 +297,27 @@ calls PUT 'pulls/10/merge$' | jq -e '.body == {merge_method: "squash", sha: "sha
 grep -q 'PR 8 (ci-pin/xyz) is not from' "${t}/out" || fail "someone else's PR not reported"
 ok "bot-merge squashes green ci-pin, replaces and vulns PRs from the bot, keeping their trailers, and leaves a bump with no image change alone"
 
+# A ci-pin PR after an org rename also moves its callers from the old org's ci to ci_org's, and only to ci_org's.
+orgpin() { # OLD_ORG NEW_ORG
+  jq -nc --arg a "$1" --arg b "$2" --arg o "${o40}" --arg n "${p40}" '{filename: ".github/workflows/sealhouse-pr.yaml", status: "modified",
+    patch: "@@ -1,4 +1,4 @@\n jobs:\n-    uses: \($a)/ci/.github/workflows/pr.yaml@\($o)\n+    uses: \($b)/ci/.github/workflows/pr.yaml@\($n)\n     with:\n-      ci-ref: \($o)\n+      ci-ref: \($n)"}'
+}
+for to in securesign-pqc elsewhere; do
+  merge_with "[$(botpr 4 "ci-pin/${p40:0:12}" 'sealhouse-bot[bot]')]" \
+    "$(jq -nc --argjson pc "$(signed "${pin_msg}")" --argjson pf "[$(orgpin sealhouse "${to}")]" '{pr_commits: {"4": $pc}, pr_files: {"4": $pf}}')"
+  if [ "${to}" = securesign-pqc ]; then
+    calls PUT 'pulls/4/merge$' | grep -q . || fail "a ci-pin PR moving its callers to ci_org's ci was not merged: $(cat "${t}/out")"
+  else
+    [ -z "$(calls PUT 'pulls/4/merge$')" ] || fail "merged a ci-pin PR moving its callers to another org's ci"
+  fi
+done
+caller="${t}/org-caller.yaml"
+printf 'jobs:\n  pr:\n    uses: sealhouse/ci/.github/workflows/pr.yaml@%s\n    with:\n      ci-ref: %s\n' "${o40}" "${o40}" >"${caller}"
+"${hack}/pin-ci.sh" "${p40}" "${caller}"
+grep -qx "    uses: securesign-pqc/ci/.github/workflows/pr.yaml@${p40}" "${caller}" && grep -qx "      ci-ref: ${p40}" "${caller}" ||
+  fail "pin-ci did not move a caller from the old org's ci: $(cat "${caller}")"
+ok "pin-ci moves callers from an old org's ci to ci_org's, and bot-merge squashes that pin but not one to another org"
+
 envfile() { # FILE KEY OLD NEW [EXTRA_LINE]
   jq -nc --arg f "$1" --arg k "$2" --arg o "$3" --arg n "$4" --arg x "${5:-}" '{filename: $f, status: "modified",
     patch: ("@@ -1,3 +1,3 @@\n # Pins.\n-\($k)=\($o)\n+\($k)=\($n)" + (if $x == "" then "" else "\n+" + $x end))}'

@@ -281,7 +281,7 @@ regenerate() {
 
 # pin_at REV prints the ci commit REV's caller workflows pin, if any.
 pin_at() {
-  { g grep -h -o -E "${ci_org}/ci/\\.github/workflows/[a-z-]+\.yaml@[0-9a-f]{40}" "$1" -- '.github/workflows/sealhouse-*.yaml' || true; } |
+  { g grep -h -o -E "[A-Za-z0-9-]+/ci/\\.github/workflows/[a-z-]+\.yaml@[0-9a-f]{40}" "$1" -- '.github/workflows/sealhouse-*.yaml' || true; } |
     awk -F@ 'NR == 1 { print $2 }'
 }
 

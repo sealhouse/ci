@@ -32,6 +32,7 @@ jq '[.data.organization.repositories.nodes[] | .name as $repo | .pullRequests.no
     | sort_by(.repo, .number)' "${work}/graphql.json" >"${work}/prs.json"
 
 gh api --paginate "/orgs/${org}/repos?per_page=100" --jq '.[] | select(.archived | not) | .name' | sort >"${work}/repos"
+[ -s "${work}/repos" ] || { echo "status: ${org} has no repositories; set SEALHOUSE_ORG or update ci" >&2; exit 1; }
 while read -r repo; do
   gh api "/repos/${org}/${repo}/actions/runs?per_page=50" \
     --jq "[.workflow_runs[] | {repo: \"${repo}\", workflow: (.path | split(\"/\") | last), name, event, branch: .head_branch,
