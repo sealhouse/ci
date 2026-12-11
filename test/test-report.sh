@@ -119,6 +119,10 @@ mkdir -p "${cat_dir}/alpha"
 printf 'CSV=op.v0.1.0-alpha.1\nOPERATOR_COMMIT=%s\n' "${o2}" >"${cat_dir}/alpha/head.env"
 git -C "${cat_dir}" add alpha
 commit "${cat_dir}" "$(at '-2 days')" "alpha: op.v0.1.0-alpha.1" >/dev/null
+# A channel reset removes the head; the next alpha still follows the last one.
+git -C "${cat_dir}" rm -q alpha/head.env
+commit "${cat_dir}" "$(at '-1 days')" "Reset the alpha channel" >/dev/null
+mkdir -p "${cat_dir}/alpha"
 printf 'CSV=op.v0.1.0-alpha.2\nOPERATOR_COMMIT=%s\n' "${o3}" >"${cat_dir}/alpha/head.env"
 git -C "${cat_dir}" add alpha
 commit "${cat_dir}" "$(at '05:00')" "alpha: op.v0.1.0-alpha.2" >/dev/null
